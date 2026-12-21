@@ -1,0 +1,68 @@
+"""Centralized, environment-backed application configuration."""
+
+from __future__ import annotations
+
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from pydantic import Field, model_validator
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+# Resolve services/api/.env relative to this file so configuration loads
+# consistently whether uvicorn is started from the repo root or services/api/.
+_SERVICE_ROOT = Path(__file__).resolve().parents[2]
+_DEFAULT_ENV_FILE = _SERVICE_ROOT / ".env"
+
+EnvironmentName = Literal["development", "test", "staging", "production"]
+
+
+class Settings(BaseSettings):
+    """Typed runtime settings loaded from environment variables and `.env`."""
+
+    model_config = SettingsConfigDict(
+        env_file=_DEFAULT_ENV_FILE,
+        env_file_encoding="utf-8",
+        case_sensitive=False,
+        extra="ignore",
+    )
+
+    app_name: str = Field(default="Twiggy Genie API", min_length=1)
+    service_name: str = Field(default="twiggy-genie-api", min_length=1)
+    app_env: EnvironmentName = "development"
+    app_version: str = Field(default="0.1.0", min_length=1)
+    api_host: str = Field(default="127.0.0.1", min_length=1)
+    api_port: int = Field(default=8000, ge=1, le=65535)
+    cors_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+
+    @property
+    def cors_origins_list(self) -> list[str]:
+        """Return parsed CORS origins with whitespace and empty entries removed."""
+        return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+
+    @model_validator(mode="after")
+    def validate_cors_origins(self) -> Settings:
+        """Prevent wildcard or malformed CORS origins from reaching deployment."""
+        origins = self.cors_origins_list
+        if not origins:
+            raise ValueError("CORS_ALLOWED_ORIGINS must define at least one origin.")
+
+        for origin in origins:
+            if origin == "*":
+                if self.app_env in {"staging", "production"}:
+                    raise ValueError(
+                        "Wildcard CORS origin '*' is not permitted in staging or production."
+                    )
+                continue
+            if not origin.startswith(("http://", "https://")):
+                raise ValueError(
+                    f"Invalid CORS origin '{origin}': must start with http:// or https://."
+                )
+
+        return self
+
+
+@lru_cache
+def get_settings() -> Settings:
+    """Return a cached Settings instance validated once per process."""
+    return Settings()
