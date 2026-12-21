@@ -6,7 +6,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, SecretStr, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 # Resolve services/api/.env relative to this file so configuration loads
@@ -42,6 +42,13 @@ class Settings(BaseSettings):
     db_pool_timeout: int = Field(default=30, ge=1, le=120)
     db_pool_recycle: int = Field(default=1800, ge=60, le=86400)
     db_echo: bool = False
+    # Authentication / JWT settings. Secret is optional at import time for dev/test
+    # health checks, but staging/production fail fast if JWT_SECRET_KEY is missing or weak.
+    jwt_secret_key: SecretStr | None = None
+    jwt_algorithm: Literal["HS256"] = "HS256"
+    jwt_issuer: str = Field(default="twiggy-genie-api", min_length=1, max_length=128)
+    jwt_audience: str = Field(default="twiggy-genie-client", min_length=1, max_length=128)
+    jwt_access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -67,6 +74,19 @@ class Settings(BaseSettings):
                     f"Invalid CORS origin '{origin}': must start with http:// or https://."
                 )
 
+        return self
+
+    @model_validator(mode="after")
+    def validate_jwt_settings(self) -> Settings:
+        """Fail safely if production JWT secrets are missing or any provided secret is weak."""
+        if self.jwt_secret_key is None:
+            if self.app_env in {"staging", "production"}:
+                raise ValueError("JWT_SECRET_KEY must be configured in staging and production.")
+            return self
+
+        raw_secret = self.jwt_secret_key.get_secret_value()
+        if not raw_secret.strip() or len(raw_secret) < 32:
+            raise ValueError("JWT_SECRET_KEY must be a non-blank string of at least 32 characters.")
         return self
 
 

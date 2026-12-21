@@ -64,6 +64,7 @@ def test_production_disables_openapi_docs() -> None:
     prod_settings = Settings(
         app_env="production",
         cors_allowed_origins="https://twiggy-genie.example.com",
+        jwt_secret_key="test-only-production-jwt-secret-key-32+chars!",
     )
     prod_app = create_app(settings=prod_settings)
 

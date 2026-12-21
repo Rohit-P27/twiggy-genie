@@ -6,10 +6,14 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Literal
 
-from fastapi import FastAPI
+from fastapi import FastAPI, Request, status
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
+from app.api.routes import auth_router
 from app.core.config import Settings, get_settings
 from app.db.session import dispose_default_engine
 
@@ -46,17 +50,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         openapi_url="/openapi.json" if docs_enabled else None,
         lifespan=lifespan,
     )
+    application.state.settings = resolved_settings
 
-    # Phase 01 only exposes the unauthenticated GET /health endpoint, so CORS
-    # stays intentionally narrow. Future phases must widen methods/headers
-    # explicitly when introducing authenticated commerce routes.
+    # CORS stays intentionally narrow: only methods and headers required by
+    # /health and /api/auth/* are permitted, with no wildcard origins.
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins_list,
         allow_credentials=False,
-        allow_methods=["GET", "OPTIONS"],
-        allow_headers=["Content-Type"],
+        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_headers=["Authorization", "Content-Type"],
     )
+
+    application.include_router(auth_router)
+
+    # Strip raw request `input` values from FastAPI 422 responses so passwords
+    # and other sensitive fields are never echoed back on validation errors.
+    @application.exception_handler(RequestValidationError)
+    async def sanitized_validation_exception_handler(
+        _request: Request,
+        exc: RequestValidationError,
+    ) -> JSONResponse:
+        sanitized_errors = [
+            {key: value for key, value in err.items() if key != "input"} for err in exc.errors()
+        ]
+        return JSONResponse(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            content={"detail": jsonable_encoder(sanitized_errors)},
+        )
 
     @application.get(
         "/health",

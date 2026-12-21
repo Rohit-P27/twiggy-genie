@@ -5,19 +5,25 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+from collections.abc import Generator
 from datetime import timedelta
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
 from alembic.config import Config
+from fastapi.testclient import TestClient
+from pydantic import SecretStr
 from sqlalchemy import inspect, text
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm import Session
 
 from alembic import command
+from app.core.config import Settings
 from app.db.base import Base, utc_now
 from app.db.models import DeliveryModel, DishModel, OrderItemModel, OrderModel, RestaurantModel
-from app.db.session import create_db_engine, create_session_factory
+from app.db.session import create_db_engine, create_session_factory, get_db_session
+from app.main import create_app
 from app.repositories import (
     CartRepository,
     OrderConfirmationRepository,
@@ -218,4 +224,69 @@ def test_postgres_composite_fks_set_null_and_concurrency() -> None:
             ).scalar_one()
             assert cascaded == "ACCEPTED"
     finally:
+        engine.dispose()
+
+
+def test_postgres_auth_register_login_me_and_concurrent_duplicate() -> None:
+    """Verify full auth lifecycle and concurrent duplicate email rejection on PostgreSQL."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key=SecretStr("pg-test-jwt-secret-key-at-least-32-chars!"),
+    )
+    app = create_app(settings)
+
+    def _override_db() -> Generator[Session, None, None]:
+        session = factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db_session] = _override_db
+    email = f"pg-auth-{os.getpid()}@example.com"
+    password = "Strong-PG-Auth-Password-123"
+    try:
+        with TestClient(app) as client:
+            barrier = threading.Barrier(2)
+            statuses: list[int] = []
+            lock = threading.Lock()
+
+            def _reg() -> None:
+                barrier.wait(timeout=5)
+                resp = client.post(
+                    "/api/auth/register",
+                    json={"name": "PG Auth", "email": email, "password": password},
+                )
+                with lock:
+                    statuses.append(resp.status_code)
+
+            t1 = threading.Thread(target=_reg)
+            t2 = threading.Thread(target=_reg)
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+            assert sorted(statuses) == [201, 409]
+
+            login = client.post(
+                "/api/auth/login",
+                json={"email": f"  {email.upper()} ", "password": password},
+            )
+            assert login.status_code == 200
+            token = login.json()["access_token"]
+
+            me = client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+            assert me.status_code == 200
+            assert me.json()["email"] == email
+            assert "password_hash" not in me.json()
+    finally:
+        app.dependency_overrides.clear()
         engine.dispose()

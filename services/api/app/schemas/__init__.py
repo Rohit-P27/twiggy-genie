@@ -1,5 +1,11 @@
 """Public exports for Twiggy Genie source and API Pydantic schemas."""
 
+from app.schemas.auth import (
+    AuthLoginRequest,
+    AuthRegisterRequest,
+    AuthUserResponse,
+    TokenResponse,
+)
 from app.schemas.cart import (
     AddToCartRequest,
     CartItemResponse,
@@ -40,6 +46,9 @@ from app.schemas.user import (
 __all__ = [
     "AddToCartRequest",
     "AddressSchema",
+    "AuthLoginRequest",
+    "AuthRegisterRequest",
+    "AuthUserResponse",
     "CancelOrderRequest",
     "CartItemResponse",
     "CartResponse",
@@ -59,6 +68,7 @@ __all__ = [
     "RestaurantResponse",
     "RestaurantSource",
     "RestaurantSummary",
+    "TokenResponse",
     "UpdateCartItemRequest",
     "UserLoginRequest",
     "UserProfileResponse",
