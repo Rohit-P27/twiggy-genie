@@ -2,9 +2,10 @@
 
 ## Database Architecture & Implementation
 
-**Branch:** `main`  
-**Starting checkpoint:** `8f53db2` (Phase 02.5 Final Audit)  
-**Scope:** PostgreSQL 16-compatible persistence layer, typed SQLAlchemy 2.x ORM, Alembic migrations, modular repositories, transactional dataset importer, tests, and documentation.
+- **Branch:** `main`
+- **Starting checkpoint:** `8f53db2` (Phase 02.5 Final Audit)
+- **Verified commit (pre-doc update):** `1a30b5b` (one local commit ahead of `origin/main`)
+- **Scope:** PostgreSQL 16-compatible persistence layer, typed SQLAlchemy 2.x ORM, Alembic migrations, modular repositories, transactional dataset importer, tests, and documentation.
 
 ---
 
@@ -78,7 +79,7 @@ Added pytest marker `postgres` for live PostgreSQL integration tests.
 3. Added `path_separator = os` in `services/api/alembic.ini`, reducing pytest warnings from 12 to **0**.
 4. Fixed Ruff lint/formatting errors (import sorting, line wraps on SQL CHECK strings and repository signatures).
 
-## 6. Verification Results
+## 6. Verification Results (Pre-PostgreSQL Baseline)
 
 - **Backend pytest (`services/api/.venv/Scripts/pytest.exe -v services/api/tests`):** `167 passed, 4 skipped in 9.63s` (0 warnings).
   - `test_database.py`: 17 passed (includes cross-user composite FK tests, cross-restaurant cart item DB tests, concurrent confirmation race test, order/delivery lifecycle sync & transition tests, snapshot/deletion retention tests, and `0001 -> 0002` backfill migration test)
@@ -88,7 +89,7 @@ Added pytest marker `postgres` for live PostgreSQL integration tests.
   - `test_dataset_extraction.py`: 27 passed, 2 skipped (Windows symlink privilege limitation)
   - `test_health.py`: 6 passed
   - `test_models.py`: 89 passed
-  - `test_postgres_integration.py`: 2 skipped (`TEST_POSTGRES_URL` unset)
+  - `test_postgres_integration.py`: 2 skipped (prior to live PostgreSQL setup; `TEST_POSTGRES_URL` was unset — subsequently verified in Section 6B)
 - **Ruff check & format:** `All checks passed!`; all files formatted cleanly (line length 100).
 - **Alembic PostgreSQL 16 offline SQL:** full `upgrade head --sql` (`0001` + `0002`) and `downgrade head:base --sql` both exited `0`, emitting all 11 tables, `JSONB`, `NUMERIC(12, 2)`, `TIMESTAMP WITH TIME ZONE`, `UUID`, partial unique indexes (`WHERE is_default = true`, `WHERE status = 'ACTIVE'`), composite FKs (including `ON DELETE SET NULL (default_address_id)` and `ON UPDATE CASCADE`), and no redundant `ix_deliveries_order_id`.
 
@@ -104,7 +105,29 @@ Added pytest marker `postgres` for live PostgreSQL integration tests.
 - Added `services/api/app/services/order_lifecycle.py` (`ALLOWED_ORDER_TRANSITIONS`, `transition_order_status()`).
 - Added `UserRepository.delete_address_for_user()` for safe cross-dialect default address deletion.
 
+## 6B. Live PostgreSQL 16.16 Verification & Final Quality Gates
+
+### Verified Environment
+- **PostgreSQL Docker image:** PostgreSQL 16
+- **Actual server version:** PostgreSQL 16.16
+- **Test database:** `twiggy_test`
+- **Host port:** `55432`
+- **Python + Psycopg connectivity:** successful
+
+### Final Quality-Gate Results
+- **`pytest -v tests/test_postgres_integration.py`:** **2 passed.**
+  - Verified live PostgreSQL 16.16 Alembic migration upgrade/downgrade roundtrip (`0001_initial_schema` and `0002_integrity_hardening`).
+  - Verified composite foreign keys, column-scoped `ON DELETE SET NULL (default_address_id)`, `ON UPDATE CASCADE` order-to-delivery status synchronization, and multi-connection concurrent confirmation consumption.
+- **`pytest -v tests`:** **169 passed, 2 skipped** (`171` collected).
+  - Both PostgreSQL integration tests ran and passed.
+  - The 2 skipped tests are Windows symlink/junction-related limitations (not passed).
+- **`ruff check app tests ..\..\scripts`:** `All checks passed.`
+- **`ruff format --check app tests ..\..\scripts`:** `44 files already formatted.`
+- **`pip check`:** `No broken requirements found.`
+- **Git state (before this documentation update):** branch `main`, HEAD `1a30b5b`, working tree clean, one local commit ahead of `origin/main`.
+
 ## 7. Known Limitations
 
-- **Live PostgreSQL 16 not executed:** `psql` is not installed on `PATH`, and Docker Desktop's daemon is not running in this environment. Live PostgreSQL migration (`upgrade`/`downgrade`) and `test_postgres_integration.py` remain skipped until `TEST_POSTGRES_URL` points to a running PostgreSQL 16 instance.
+- **Verified against live PostgreSQL 16.16:** Alembic migrations (`0001` and `0002`), composite foreign keys, `ON DELETE SET NULL`, `ON UPDATE CASCADE`, and concurrent confirmation consumption have been executed and verified against a live PostgreSQL 16.16 instance (`twiggy_test` on host port `55432`).
+- **Windows symlink/junction test skips:** 2 tests in `test_dataset_extraction.py` remain skipped due to Windows symlink/junction privilege limitations; they are not counted as passing.
 - **No Phase 04+ functionality:** Auth, JWT, REST catalog/cart/order routes, MCP tools, LLM agent logic, and frontend updates are intentionally deferred.
