@@ -8,7 +8,26 @@ This document records the **verified Phase 01.1 inspection** of the official com
 - **Size:** `87,361` bytes
 - **SHA-256:** `C05D33D4D9099778D618B759B38C6C995690047E83B50CB12BA56AD35CE5C68F`
 - **ZIP integrity (`testzip()`):** `None` (no CRC errors)
-- **Extraction status:** Kept archived and unmodified; not extracted into the repository.
+- **Extraction status:** Extracted and verified in **Phase 02.1** at `data/extracted/twiggy_genie_v1/` (excluded from Git by `.gitignore` rule `data/extracted/`). The original archive in `data/raw/` remains unmodified.
+- **Integrity manifest:** [data/reports/dataset_integrity_manifest.json](reports/dataset_integrity_manifest.json)
+- **Phase 02.1 verification report:** [data/reports/PHASE_02_1_REPORT.md](reports/PHASE_02_1_REPORT.md)
+
+## Extraction and Verification Workflow (Phase 02.1)
+
+Use [scripts/extract_dataset.py](../scripts/extract_dataset.py) (standard-library Python only) to verify and extract the archive safely and idempotently:
+
+```powershell
+# Extract (or confirm existing extraction matches) and write integrity manifest
+services/api/.venv/Scripts/python.exe scripts/extract_dataset.py
+
+# Verify archive and any existing extraction without writing files
+services/api/.venv/Scripts/python.exe scripts/extract_dataset.py --verify-only
+```
+
+- **Why the source archive is preserved:** `data/raw/twiggy_genie_v1.zip` is the immutable source of truth for reproducibility, checksum auditing, and automated evaluation tests.
+- **Why `data/raw/` and `data/extracted/` are ignored by Git:** Keeps large or externally supplied dataset copies out of version control while still tracking documentation (`data/README.md`) and integrity reports (`data/reports/`).
+- **Tamper / mismatch behavior:** If an existing file under `data/extracted/twiggy_genie_v1/` differs from the archive, is missing, or extra files exist, the script stops with a non-zero exit code and never silently overwrites files.
+- **Manifest and report:** Verification metadata, per-file SHA-256 digests, and CRC32 values are recorded in `data/reports/dataset_integrity_manifest.json` and summarized in `data/reports/PHASE_02_1_REPORT.md`.
 
 | Archive Entry | Uncompressed Size | Compressed Size | CRC32 |
 |---|---:|---:|---|
@@ -153,7 +172,7 @@ Comparing all 120 restaurant descriptions against the clean template `"{cuisine}
 
 ## Future Ingestion Requirements (Not Implemented Yet)
 
-1. Read directly from `data/raw/twiggy_genie_v1.zip` without modifying the archive; verify SHA-256 before loading.
+1. Read verified inputs from `data/extracted/twiggy_genie_v1/` (or directly from `data/raw/twiggy_genie_v1.zip`) after verifying integrity with `scripts/extract_dataset.py --verify-only`. Never modify the original archive.
 2. Implement an idempotent loader under `scripts/` using strict Pydantic schemas that accept `spice_level` `0..5` and `price_band` `1..4` (noting actual `1..3`).
 3. Preserve all original IDs (`R001`–`R120`, `D0001`–`D3000`) and do not enforce `UNIQUE(restaurant_id, name)` on dishes.
 4. Keep the 2 exact duplicate dish rows (`D0763`/`D0774`, `D2284`/`D2286`) under their original IDs unless explicitly deduplicated with documented mapping.

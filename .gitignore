@@ -41,8 +41,9 @@ next-env.d.ts
 *.sqlite3
 *.log
 
-# Raw/local dataset copies (keep documentation tracked)
+# Raw/local dataset copies (keep documentation and reports tracked)
 data/raw/
+data/extracted/
 data/*.zip
 
 # OS and IDE files

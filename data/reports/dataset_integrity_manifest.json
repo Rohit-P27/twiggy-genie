@@ -1,0 +1,83 @@
+{
+  "manifest_schema_version": "1.0.0",
+  "dataset_name": "twiggy_genie_v1",
+  "dataset_version": "v1",
+  "archive_filename": "twiggy_genie_v1.zip",
+  "archive_sha256": "C05D33D4D9099778D618B759B38C6C995690047E83B50CB12BA56AD35CE5C68F",
+  "archive_size_bytes": 87361,
+  "verified_at_utc": "2026-12-21T17:46:37.601588+00:00",
+  "extraction_destination": "data/extracted/twiggy_genie_v1",
+  "mode": "extract",
+  "expected_member_count": 6,
+  "actual_member_count": 6,
+  "extraction_status": "already_extracted_verified",
+  "overall_status": "passed",
+  "files": [
+    {
+      "archive_path": "twiggy_genie_v1/README.md",
+      "relative_path": "README.md",
+      "file_type": "markdown",
+      "uncompressed_size": 1438,
+      "compressed_size": 798,
+      "crc32": "0x3dc1701f",
+      "sha256": "15EE2593A9CF02BF73914B46C2CD5A4428FB03DBBB85DAA2B59443A3C3C320B2",
+      "utf8_valid": true,
+      "verification_status": "extracted_verified"
+    },
+    {
+      "archive_path": "twiggy_genie_v1/dishes.csv",
+      "relative_path": "dishes.csv",
+      "file_type": "csv",
+      "uncompressed_size": 191365,
+      "compressed_size": 31063,
+      "crc32": "0x909a604d",
+      "sha256": "ED8FE10BC0F576BE5444E81FE093D5C9E68EE53C09640669550BB54640B92F95",
+      "utf8_valid": true,
+      "verification_status": "extracted_verified"
+    },
+    {
+      "archive_path": "twiggy_genie_v1/dishes.json",
+      "relative_path": "dishes.json",
+      "file_type": "json",
+      "uncompressed_size": 720446,
+      "compressed_size": 46723,
+      "crc32": "0xedc52a8e",
+      "sha256": "C83E1DEA36BC499CC46E5B01205694A7C3315D16720AB6CAEA08B3ED15B15C23",
+      "utf8_valid": true,
+      "verification_status": "extracted_verified"
+    },
+    {
+      "archive_path": "twiggy_genie_v1/intents.json",
+      "relative_path": "intents.json",
+      "file_type": "json",
+      "uncompressed_size": 8788,
+      "compressed_size": 986,
+      "crc32": "0x6fd60bc5",
+      "sha256": "9135AEE90A94CC974C912253203610D96D07E3C94F9AFA4B1B42BD012DF0A2BC",
+      "utf8_valid": true,
+      "verification_status": "extracted_verified"
+    },
+    {
+      "archive_path": "twiggy_genie_v1/restaurants.csv",
+      "relative_path": "restaurants.csv",
+      "file_type": "csv",
+      "uncompressed_size": 16460,
+      "compressed_size": 3156,
+      "crc32": "0xf63b9cb2",
+      "sha256": "49DD90A100C5CAB710B88E5E828D7276FA050F7D9F3EBF842F0CACA1D6814DD8",
+      "utf8_valid": true,
+      "verification_status": "extracted_verified"
+    },
+    {
+      "archive_path": "twiggy_genie_v1/restaurants.json",
+      "relative_path": "restaurants.json",
+      "file_type": "json",
+      "uncompressed_size": 35463,
+      "compressed_size": 3819,
+      "crc32": "0xdc6faf05",
+      "sha256": "4B5456C2FC5D90E8F641A93BF0ED376503597E3EAB25F3B7B5B1142235EAED08",
+      "utf8_valid": true,
+      "verification_status": "extracted_verified"
+    }
+  ]
+}
