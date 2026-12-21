@@ -34,6 +34,14 @@ class Settings(BaseSettings):
     api_host: str = Field(default="127.0.0.1", min_length=1)
     api_port: int = Field(default=8000, ge=1, le=65535)
     cors_allowed_origins: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # Database configuration is optional at import time so GET /health and unit tests
+    # can run without a live PostgreSQL server. No credentials are hardcoded here.
+    database_url: str | None = None
+    db_pool_size: int = Field(default=5, ge=1, le=50)
+    db_max_overflow: int = Field(default=10, ge=0, le=100)
+    db_pool_timeout: int = Field(default=30, ge=1, le=120)
+    db_pool_recycle: int = Field(default=1800, ge=60, le=86400)
+    db_echo: bool = False
 
     @property
     def cors_origins_list(self) -> list[str]:

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Literal
 
 from fastapi import FastAPI
@@ -9,6 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 from app.core.config import Settings, get_settings
+from app.db.session import dispose_default_engine
 
 
 class HealthResponse(BaseModel):
@@ -29,6 +32,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # Disable interactive OpenAPI UIs in production to reduce surface exposure.
     docs_enabled = resolved_settings.app_env != "production"
 
+    @asynccontextmanager
+    async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
+        yield
+        dispose_default_engine()
+
     application = FastAPI(
         title=resolved_settings.app_name,
         version=resolved_settings.app_version,
@@ -36,6 +44,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         docs_url="/docs" if docs_enabled else None,
         redoc_url="/redoc" if docs_enabled else None,
         openapi_url="/openapi.json" if docs_enabled else None,
+        lifespan=lifespan,
     )
 
     # Phase 01 only exposes the unauthenticated GET /health endpoint, so CORS

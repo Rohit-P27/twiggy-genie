@@ -1,0 +1,221 @@
+"""Optional PostgreSQL 16 integration tests (skipped unless TEST_POSTGRES_URL is set)."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import threading
+from datetime import timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+from alembic.config import Config
+from sqlalchemy import inspect, text
+from sqlalchemy.exc import IntegrityError
+
+from alembic import command
+from app.db.base import Base, utc_now
+from app.db.models import DeliveryModel, DishModel, OrderItemModel, OrderModel, RestaurantModel
+from app.db.session import create_db_engine, create_session_factory
+from app.repositories import (
+    CartRepository,
+    OrderConfirmationRepository,
+    OrderRepository,
+    UserRepository,
+)
+
+_SERVICE_ROOT = Path(__file__).resolve().parents[1]
+_TEST_POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
+
+pytestmark = [
+    pytest.mark.postgres,
+    pytest.mark.skipif(
+        not _TEST_POSTGRES_URL,
+        reason="TEST_POSTGRES_URL is not configured; live PostgreSQL tests skipped.",
+    ),
+]
+
+
+def _alembic_cfg() -> Config:
+    assert _TEST_POSTGRES_URL is not None
+    cfg = Config(str(_SERVICE_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(_SERVICE_ROOT / "alembic"))
+    cfg.set_main_option("sqlalchemy.url", _TEST_POSTGRES_URL)
+    return cfg
+
+
+def test_postgres_alembic_upgrade_downgrade_roundtrip() -> None:
+    assert _TEST_POSTGRES_URL is not None
+    cfg = _alembic_cfg()
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    try:
+        tables = set(inspect(engine).get_table_names())
+    finally:
+        engine.dispose()
+
+    assert set(Base.metadata.tables.keys()) <= tables
+    command.downgrade(cfg, "base")
+    command.upgrade(cfg, "head")
+
+
+def test_postgres_composite_fks_set_null_and_concurrency() -> None:
+    """Verify PostgreSQL 16-specific composite FK semantics and multi-connection locking."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    try:
+        with factory() as session:
+            users = UserRepository(session)
+            carts = CartRepository(session)
+            confs = OrderConfirmationRepository(session)
+            orders = OrderRepository(session)
+
+            alice = users.create(name="PG Alice", email="pg-alice@example.com", password_hash="ha")
+            bob = users.create(name="PG Bob", email="pg-bob@example.com", password_hash="hb")
+            bob_addr = users.add_address(
+                user_id=bob.id,
+                line1="1 MG Rd",
+                city="Bengaluru",
+                state="Karnataka",
+                pincode="560001",
+            )
+            bob_profile = users.upsert_profile(user_id=bob.id, default_address_id=bob_addr.id)
+            session.add(
+                RestaurantModel(
+                    id="R901",
+                    name="PG Kitchen",
+                    city="Bengaluru",
+                    cuisine="South Indian",
+                    description="PG test restaurant.",
+                    lat=12.97,
+                    lng=77.59,
+                    rating=4.4,
+                    open_hours="10:00-22:00",
+                    is_open=True,
+                    price_band=2,
+                )
+            )
+            session.add(
+                DishModel(
+                    id="D9001",
+                    restaurant_id="R901",
+                    name="PG Dosa",
+                    veg_type="veg",
+                    jain_friendly=True,
+                    spice_level=0,
+                    allergens=[],
+                    price=Decimal("100.00"),
+                    prep_minutes=15,
+                    rating=4.5,
+                )
+            )
+            session.flush()
+            cart = carts.create_cart(user_id=alice.id, restaurant_id="R901")
+            now = utc_now()
+            token_hash = hashlib.sha256(b"pg-race-token").hexdigest()
+            confs.create(
+                confirmation_id="CNF-PGRACE001",
+                user_id=alice.id,
+                cart_id=cart.id,
+                cart_version=cart.version,
+                token_hash=token_hash,
+                snapshot_subtotal=Decimal("100.00"),
+                snapshot_delivery_fee=Decimal("0.00"),
+                snapshot_tax_amount=Decimal("0.00"),
+                snapshot_total_amount=Decimal("100.00"),
+                expires_at=now + timedelta(minutes=10),
+            )
+            session.commit()
+
+            # PG16 column-scoped ON DELETE SET NULL (default_address_id) keeps user_id intact.
+            session.execute(text("DELETE FROM addresses WHERE id = :aid"), {"aid": bob_addr.id})
+            session.commit()
+            session.refresh(bob_profile)
+            assert bob_profile.default_address_id is None
+            assert bob_profile.user_id == bob.id
+
+            # Concurrent confirmation consumption across real PostgreSQL connections.
+            barrier = threading.Barrier(2)
+            outcomes: list[bool] = []
+            lock = threading.Lock()
+
+            def _race() -> None:
+                with factory() as s:
+                    barrier.wait(timeout=5)
+                    won = OrderConfirmationRepository(s).consume_atomically(
+                        confirmation_id="CNF-PGRACE001",
+                        user_id=alice.id,
+                        cart_id=cart.id,
+                        cart_version=cart.version,
+                        token_hash=token_hash,
+                        now=now,
+                    )
+                    s.commit()
+                    with lock:
+                        outcomes.append(won)
+
+            t1 = threading.Thread(target=_race)
+            t2 = threading.Thread(target=_race)
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+            assert sorted(outcomes) == [False, True]
+
+            # ON UPDATE CASCADE locks deliveries.status to orders.status.
+            order = OrderModel(
+                id="ORD-PG-01",
+                user_id=alice.id,
+                restaurant_id="R901",
+                confirmation_id="CNF-PGRACE001",
+                status="PLACED",
+                subtotal=Decimal("100.00"),
+                delivery_fee=Decimal("0.00"),
+                tax_amount=Decimal("0.00"),
+                total_amount=Decimal("100.00"),
+                delivery_line1="1 Church St",
+                delivery_city="Bengaluru",
+                delivery_state="Karnataka",
+                delivery_pincode="560001",
+            )
+            orders.create(
+                order=order,
+                items=[
+                    OrderItemModel(
+                        dish_id="D9001",
+                        dish_name="PG Dosa",
+                        quantity=1,
+                        unit_price=Decimal("100.00"),
+                        item_subtotal=Decimal("100.00"),
+                    )
+                ],
+            )
+            session.add(DeliveryModel(order_id=order.id, status="PLACED"))
+            session.commit()
+
+            with pytest.raises(IntegrityError):
+                session.execute(
+                    text("UPDATE deliveries SET status = 'DELIVERED' WHERE order_id = :oid"),
+                    {"oid": order.id},
+                )
+                session.flush()
+            session.rollback()
+
+            session.execute(
+                text("UPDATE orders SET status = 'ACCEPTED' WHERE id = :oid"),
+                {"oid": order.id},
+            )
+            session.commit()
+            cascaded = session.execute(
+                text("SELECT status FROM deliveries WHERE order_id = :oid"),
+                {"oid": order.id},
+            ).scalar_one()
+            assert cascaded == "ACCEPTED"
+    finally:
+        engine.dispose()

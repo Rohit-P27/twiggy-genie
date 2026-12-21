@@ -56,6 +56,42 @@ Prints `ERROR: <reason>` to `stderr` and exits `1` on:
 - Duplicate raw or case-insensitive normalized paths, missing expected members, or unexpected members.
 - Existing destination containing modified files, missing files, unexpected subdirectories/symlinks, or extra files (never silently overwrites).
 
+### `scripts/validate_dataset.py` (Phase 02.3 / 02.4)
+
+Deterministically audits the extracted dataset (`restaurants.json`, `dishes.json`, `intents.json`) for cross-record integrity, dietary/allergen distributions, availability feasibility, sample intent diversity, and prompt-injection descriptions without modifying source files.
+
+```powershell
+# Run quality audit and write deterministic JSON report
+services/api/.venv/Scripts/python.exe scripts/validate_dataset.py
+```
+
+| Argument | Default | Purpose |
+|---|---|---|
+| `--dataset-dir` | `data/extracted/twiggy_genie_v1` | Path to extracted dataset directory |
+| `--output` | `data/reports/dataset_quality_report.json` | Output JSON report path |
+
+Exits `0` when only warnings or coverage limitations exist; exits non-zero on critical dataset integrity failures or malformed input files (without writing a partial report).
+
+### `scripts/import_dataset.py` (Phase 03)
+
+Idempotently imports the verified extracted catalog (`restaurants.json` and `dishes.json`) into the configured SQLAlchemy database inside a single transaction. Validates every record with the Phase 02.2 Pydantic source contracts (`RestaurantSource`, `DishSource`), checks for orphan dish references before any DB write, imports restaurants before dishes, and preserves untrusted restaurant descriptions verbatim.
+
+```powershell
+# Dry run (validates and executes upserts inside a transaction, then rolls back)
+services/api/.venv/Scripts/python.exe scripts/import_dataset.py --database-url "<sqlalchemy-url>" --dry-run
+
+# Live idempotent import (uses DATABASE_URL env var if --database-url is omitted)
+services/api/.venv/Scripts/python.exe scripts/import_dataset.py --database-url "<sqlalchemy-url>"
+```
+
+| Argument | Default | Purpose |
+|---|---|---|
+| `--dataset-dir` | `data/extracted/twiggy_genie_v1` | Path to verified extracted dataset directory |
+| `--database-url` | `DATABASE_URL` env var | Target SQLAlchemy database URL |
+| `--dry-run` | `False` | Validate and run upserts inside a transaction, then roll back |
+
+Prints exact `inserted / updated / unchanged` counts for both restaurants and dishes. Exits non-zero without partial commits if validation, orphan checks, or database writes fail.
+
 ## Guidelines for Scripts
 
 - Keep scripts explicit, idempotent, and safe to re-run.
