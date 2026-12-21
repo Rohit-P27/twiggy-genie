@@ -116,8 +116,30 @@ def _detect_prompt_injections(text: str) -> list[str]:
     return [attack for attack, pattern in _PROMPT_INJECTION_RULES if pattern.search(text)]
 
 
-def _read_json(path: Path) -> Any:
-    return json.loads(path.read_text(encoding="utf-8"))
+class DatasetInputError(ValueError):
+    """Raised when a required dataset JSON file is missing, unreadable, or malformed."""
+
+
+def _read_json(path: Path) -> list[Any]:
+    if not path.is_file():
+        raise DatasetInputError(
+            f"Required dataset file not found: '{path.name}' in '{path.parent}'."
+        )
+    try:
+        raw_text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        raise DatasetInputError(f"Failed to read UTF-8 dataset file '{path.name}': {exc}") from exc
+    try:
+        parsed = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise DatasetInputError(
+            f"Malformed JSON in '{path.name}': {exc.msg} (line {exc.lineno})."
+        ) from exc
+    if not isinstance(parsed, list):
+        raise DatasetInputError(
+            f"Expected top-level JSON array in '{path.name}', got {type(parsed).__name__}."
+        )
+    return parsed
 
 
 def _read_csv_ids(path: Path) -> list[str]:
@@ -970,7 +992,12 @@ def main(argv: list[str] | None = None) -> int:
         print(f"ERROR: Dataset directory not found: '{args.dataset_dir}'.", file=sys.stderr)
         return 1
 
-    report = validate_dataset(args.dataset_dir)
+    try:
+        report = validate_dataset(args.dataset_dir)
+    except DatasetInputError as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        return 1
+
     if args.output is not None:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
