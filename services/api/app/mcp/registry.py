@@ -1,21 +1,30 @@
-"""Central MCP tool registration hook for Twiggy Genie.
-
-Phase 12 establishes the MCP transport and authentication foundation only.
-No commerce, placeholder, or mock tools are registered here so ``tools/list``
-returns an empty list until Phase 13 introduces real database-backed tools.
-"""
+"""Central MCP tool registration hook for Twiggy Genie."""
 
 from __future__ import annotations
 
 from mcp.server.fastmcp import FastMCP
 
+from app.core.config import Settings
+from app.mcp.runtime import SessionOverridesProvider
+from app.mcp.tools import register_discovery_tools
 
-def register_tools(mcp_server: FastMCP) -> None:
+
+def register_tools(
+    mcp_server: FastMCP,
+    *,
+    settings: Settings | None = None,
+    dependency_overrides_provider: SessionOverridesProvider | None = None,
+) -> None:
     """Register Twiggy Genie MCP tools on the provided FastMCP instance.
 
-    Intentionally empty in Phase 12:
-    - Phase 13: restaurant discovery and menu tools
-    - Phase 14: cart management tools
-    - Phase 16: order preview, placement, tracking, and cancellation tools
+    Phase 13 registers the two read-only discovery tools:
+    - ``search_restaurants``
+    - ``get_menu``
+
+    Cart, order, and confirmation tools belong to Phases 14–16.
     """
-    _ = mcp_server
+    register_discovery_tools(
+        mcp_server,
+        settings=settings,
+        dependency_overrides_provider=dependency_overrides_provider,
+    )

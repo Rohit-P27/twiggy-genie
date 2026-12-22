@@ -213,7 +213,7 @@ def _make_custom_jwt(
 # ---------------------------------------------------------------------------
 
 
-def test_initialize_notification_and_empty_tools_list(mcp_env: dict[str, Any]) -> None:
+def test_initialize_notification_and_discovery_tools_list(mcp_env: dict[str, Any]) -> None:
     app = mcp_env["app"]
     headers = _auth_headers(mcp_env["alice_token"])
 
@@ -241,10 +241,11 @@ def test_initialize_notification_and_empty_tools_list(mcp_env: dict[str, Any]) -
             json={"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}},
         )
         assert tools_resp.status_code == 200
-        assert tools_resp.json()["result"]["tools"] == []
+        tool_names = sorted(t["name"] for t in tools_resp.json()["result"]["tools"])
+        assert tool_names == ["get_menu", "search_restaurants"]
 
 
-def test_official_mcp_client_connects_and_sees_empty_tools(mcp_env: dict[str, Any]) -> None:
+def test_official_mcp_client_connects_and_lists_discovery_tools(mcp_env: dict[str, Any]) -> None:
     app = mcp_env["app"]
     token = mcp_env["alice_token"]
     port = _find_free_port()
@@ -277,7 +278,7 @@ def test_official_mcp_client_connects_and_sees_empty_tools(mcp_env: dict[str, An
         server_name, protocol_version, tools = anyio.run(_run_client)
         assert server_name == "Twiggy Genie"
         assert protocol_version
-        assert tools == []
+        assert sorted(t.name for t in tools) == ["get_menu", "search_restaurants"]
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
@@ -611,7 +612,8 @@ def test_repeated_app_lifespan_recreates_mcp_session_manager(mcp_env: dict[str, 
                 json={"jsonrpc": "2.0", "id": cycle + 10, "method": "tools/list", "params": {}},
             )
             assert tools_resp.status_code == 200
-            assert tools_resp.json()["result"]["tools"] == []
+            tool_names = sorted(t["name"] for t in tools_resp.json()["result"]["tools"])
+            assert tool_names == ["get_menu", "search_restaurants"]
 
     # Every lifespan cycle must receive a distinct FastMCP and session manager instance.
     assert len({id(server) for server in seen_servers}) == 3

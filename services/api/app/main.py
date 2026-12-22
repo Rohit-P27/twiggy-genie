@@ -44,7 +44,6 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Disable interactive OpenAPI UIs in production to reduce surface exposure.
     docs_enabled = resolved_settings.app_env != "production"
-    mcp_server = create_mcp_server(resolved_settings) if resolved_settings.mcp_enabled else None
     mcp_asgi_app: MCPAuthASGIApp | None = None
 
     @asynccontextmanager
@@ -69,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = resolved_settings
-    application.state.mcp_server = mcp_server
+    application.state.mcp_server = None
 
     # CORS stays intentionally narrow: only headers required by the REST API
     # and the remote MCP Streamable HTTP transport.
@@ -88,11 +87,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         expose_headers=["Mcp-Session-Id"],
     )
 
-    if mcp_server is not None:
+    if resolved_settings.mcp_enabled:
+
+        def _overrides_provider() -> dict[object, object]:
+            return application.dependency_overrides
+
+        mcp_server = create_mcp_server(
+            resolved_settings,
+            dependency_overrides_provider=_overrides_provider,  # type: ignore[arg-type]
+        )
+        application.state.mcp_server = mcp_server
         mcp_asgi_app = MCPAuthASGIApp(
             mcp_server,
             resolved_settings,
-            dependency_overrides_provider=lambda: application.dependency_overrides,
+            dependency_overrides_provider=_overrides_provider,  # type: ignore[arg-type]
         )
         # Register both exact and trailing-slash paths directly as ASGI routes so
         # every HTTP method enforces Bearer auth without unauthenticated 307 redirects.
