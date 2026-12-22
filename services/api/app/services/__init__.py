@@ -40,7 +40,29 @@ from app.services.opening_hours import (
     evaluate_availability,
     parse_open_hours,
 )
-from app.services.order_lifecycle import ALLOWED_ORDER_TRANSITIONS, transition_order_status
+from app.services.order_lifecycle import (
+    ACTIVE_ORDER_STATUSES,
+    ALLOWED_ORDER_TRANSITIONS,
+    NEXT_SIMULATED_STATUS,
+    TERMINAL_ORDER_STATUSES,
+    USER_CANCELLABLE_STATUSES,
+    transition_order_status,
+)
+from app.services.order_service import (
+    EmptyCartError,
+    OrderConflictError,
+    OrderNotFoundError,
+    OrderValidationError,
+    cancel_user_order,
+    create_order_from_cart,
+    get_user_order,
+    list_user_orders,
+)
+from app.services.order_simulator import (
+    SimulationStepResult,
+    advance_all_active_orders,
+    advance_order_once,
+)
 from app.services.profile_service import (
     AddressNotFoundError,
     DefaultAddressConflictError,
@@ -63,6 +85,7 @@ from app.services.restaurant_service import (
 )
 
 __all__ = [
+    "ACTIVE_ORDER_STATUSES",
     "ALLOWED_ORDER_TRANSITIONS",
     "AddressNotFoundError",
     "CartConflictError",
@@ -74,6 +97,7 @@ __all__ = [
     "DishNotFoundError",
     "EARTH_RADIUS_KM",
     "EmailAlreadyRegisteredError",
+    "EmptyCartError",
     "IST",
     "IST_TIMEZONE_NAME",
     "InvalidCoordinatesError",
@@ -82,17 +106,28 @@ __all__ = [
     "InvalidDishSelectionError",
     "MenuValidationError",
     "MissingCoordinatesError",
+    "NEXT_SIMULATED_STATUS",
+    "OrderConflictError",
+    "OrderNotFoundError",
+    "OrderValidationError",
     "ProfileValidationError",
     "RestaurantNotFoundError",
     "RestaurantUnavailableError",
     "ScheduleStatus",
+    "SimulationStepResult",
+    "TERMINAL_ORDER_STATUSES",
+    "USER_CANCELLABLE_STATUSES",
     "add_cart_item",
+    "advance_all_active_orders",
+    "advance_order_once",
     "authenticate_user",
     "calculate_haversine_distance_km",
     "calculate_prep_minutes",
     "calculate_travel_minutes",
+    "cancel_user_order",
     "clear_cart",
     "create_address",
+    "create_order_from_cart",
     "delete_address",
     "discover_restaurants",
     "estimate_delivery",
@@ -102,9 +137,11 @@ __all__ = [
     "get_or_create_profile",
     "get_restaurant_detail",
     "get_restaurant_menu",
+    "get_user_order",
     "list_addresses",
     "list_cities",
     "list_cuisines",
+    "list_user_orders",
     "parse_open_hours",
     "register_user",
     "remove_cart_item",

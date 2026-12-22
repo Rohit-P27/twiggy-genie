@@ -6,7 +6,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.db.models import (
@@ -132,6 +132,40 @@ class OrderRepository:
         )
         return self._session.scalar(stmt)
 
+    def get_by_id_for_user_for_update(
+        self,
+        *,
+        user_id: uuid.UUID,
+        order_id: str,
+    ) -> OrderModel | None:
+        """Fetch an owned order locking only the orders row on PostgreSQL."""
+        stmt = select(OrderModel).where(
+            OrderModel.id == order_id,
+            OrderModel.user_id == user_id,
+        )
+        bind = self._session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            # Scope FOR UPDATE to OrderModel because OrderModel.restaurant uses lazy="joined".
+            stmt = stmt.with_for_update(of=OrderModel)
+        return self._session.scalar(stmt)
+
+    def get_by_id_for_update(self, order_id: str) -> OrderModel | None:
+        """Fetch an order by ID locking only the orders row on PostgreSQL (internal use)."""
+        stmt = select(OrderModel).where(OrderModel.id == order_id)
+        bind = self._session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update(of=OrderModel)
+        return self._session.scalar(stmt)
+
+    def list_active_order_ids(self, statuses: tuple[str, ...]) -> list[str]:
+        """Return non-terminal order IDs in deterministic FIFO creation order."""
+        stmt = (
+            select(OrderModel.id)
+            .where(OrderModel.status.in_(statuses))
+            .order_by(OrderModel.created_at.asc(), OrderModel.id.asc())
+        )
+        return list(self._session.scalars(stmt).all())
+
     def list_for_user(
         self,
         user_id: uuid.UUID,
@@ -142,11 +176,32 @@ class OrderRepository:
         stmt = (
             select(OrderModel)
             .where(OrderModel.user_id == user_id)
-            .order_by(OrderModel.created_at.desc())
+            .order_by(OrderModel.created_at.desc(), OrderModel.id.desc())
             .limit(limit)
             .offset(offset)
         )
         return list(self._session.scalars(stmt).all())
+
+    def list_for_user_paginated(
+        self,
+        user_id: uuid.UUID,
+        *,
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[OrderModel], int]:
+        """Return deterministic newest-first orders and total count for a single user."""
+        base_stmt = select(OrderModel).where(OrderModel.user_id == user_id)
+        total = int(
+            self._session.scalar(select(func.count()).select_from(base_stmt.subquery())) or 0
+        )
+        if total == 0:
+            return [], 0
+        paged_stmt = (
+            base_stmt.order_by(OrderModel.created_at.desc(), OrderModel.id.desc())
+            .limit(limit)
+            .offset(offset)
+        )
+        return list(self._session.scalars(paged_stmt).all()), total
 
     def create(self, *, order: OrderModel, items: list[OrderItemModel]) -> OrderModel:
         if not items:

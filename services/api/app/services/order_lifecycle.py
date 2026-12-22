@@ -28,6 +28,25 @@ ALLOWED_ORDER_TRANSITIONS: dict[str, frozenset[str]] = {
     "CANCELLED": frozenset(),
 }
 
+# Customer-initiated cancellation is restricted strictly to PLACED orders.
+USER_CANCELLABLE_STATUSES: frozenset[str] = frozenset({"PLACED"})
+
+TERMINAL_ORDER_STATUSES: frozenset[str] = frozenset({"DELIVERED", "CANCELLED"})
+
+NEXT_SIMULATED_STATUS: dict[str, str] = {
+    "PLACED": "ACCEPTED",
+    "ACCEPTED": "PREPARING",
+    "PREPARING": "OUT_FOR_DELIVERY",
+    "OUT_FOR_DELIVERY": "DELIVERED",
+}
+
+ACTIVE_ORDER_STATUSES: tuple[str, ...] = (
+    "PLACED",
+    "ACCEPTED",
+    "PREPARING",
+    "OUT_FOR_DELIVERY",
+)
+
 _DELIVERY_TIMESTAMP_COLUMNS: dict[str, str] = {
     "ACCEPTED": "accepted_at",
     "PREPARING": "preparing_at",

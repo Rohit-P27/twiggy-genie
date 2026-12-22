@@ -33,6 +33,12 @@ from app.repositories import (
     UserRepository,
 )
 from app.services.delivery_service import estimate_delivery
+from app.services.order_service import (
+    EmptyCartError,
+    OrderConflictError,
+    create_order_from_cart,
+)
+from app.services.order_simulator import advance_order_once
 from app.services.profile_service import AddressNotFoundError
 
 _SERVICE_ROOT = Path(__file__).resolve().parents[1]
@@ -776,6 +782,330 @@ def test_postgres_cart_concurrency_and_eta() -> None:
             assert Decimal(str(cart["subtotal"])) == Decimal("201.00")
             assert cart["version"] == 3
             assert cart["delivery_estimate"]["total_eta_minutes"] == 28
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_postgres_order_create_cancel_simulator_and_concurrency() -> None:
+    """Verify PostgreSQL order creation, row locking, snapshots, and concurrent single order."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key=SecretStr("pg-order-jwt-secret-key-32-chars-min!"),
+        delivery_avg_speed_kmh=25.0,
+    )
+    app = create_app(settings)
+
+    def _override_db() -> Generator[Session, None, None]:
+        session = factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    fixed_now = datetime(2026, 12, 23, 6, 30, tzinfo=UTC)
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_time] = lambda: fixed_now
+
+    try:
+        with factory() as session:
+            session.merge(
+                RestaurantModel(
+                    id="R990",
+                    name="PG Order Kitchen",
+                    city="Bengaluru",
+                    cuisine="South Indian",
+                    description="PG order test.",
+                    lat=12.9716,
+                    lng=77.5946,
+                    rating=4.5,
+                    open_hours="10:00-23:00",
+                    is_open=True,
+                    price_band=2,
+                )
+            )
+            session.merge(
+                DishModel(
+                    id="D9901",
+                    restaurant_id="R990",
+                    name="PG Order Dosa",
+                    veg_type="veg",
+                    jain_friendly=True,
+                    spice_level=1,
+                    allergens=["dairy"],
+                    price=Decimal("150.00"),
+                    prep_minutes=18,
+                    rating=4.5,
+                )
+            )
+            session.commit()
+
+        email = f"pg-order-{os.getpid()}@example.com"
+        with TestClient(app) as client:
+            reg = client.post(
+                "/api/auth/register",
+                json={"name": "PG Ord", "email": email, "password": "Strong-PG-Password-123"},
+            )
+            assert reg.status_code == 201
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            user_id = reg.json()["user"]["id"]
+            addr_id = client.post(
+                "/api/addresses",
+                headers=headers,
+                json={
+                    "label": "Home",
+                    "recipient_name": "PG Ord",
+                    "phone": "+919876543210",
+                    "line1": "100 Feet Rd",
+                    "city": "Bengaluru",
+                    "state": "Karnataka",
+                    "pincode": "560038",
+                    "lat": 12.9784,
+                    "lng": 77.6408,
+                    "is_default": True,
+                },
+            ).json()["id"]
+            client.post(
+                "/api/cart/items", headers=headers, json={"dish_id": "D9901", "quantity": 2}
+            )
+
+        with factory() as setup:
+            import uuid
+
+            uid = uuid.UUID(user_id)
+            aid = uuid.UUID(addr_id)
+            cart = CartRepository(setup).get_active_for_user(uid)
+            assert cart is not None
+            conf_id = f"CNF-PGORD{os.getpid()}"
+            OrderConfirmationRepository(setup).create(
+                confirmation_id=conf_id,
+                user_id=uid,
+                cart_id=cart.id,
+                cart_version=cart.version,
+                token_hash=hashlib.sha256(conf_id.encode()).hexdigest(),
+                snapshot_subtotal=Decimal("300.00"),
+                snapshot_delivery_fee=Decimal("0.00"),
+                snapshot_tax_amount=Decimal("0.00"),
+                snapshot_total_amount=Decimal("300.00"),
+                expires_at=fixed_now + timedelta(minutes=10),
+            )
+            setup.commit()
+
+        # Two concurrent order-creation calls on the same cart yield exactly ONE order.
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+        lock = threading.Lock()
+
+        def _create() -> None:
+            with factory() as s:
+                barrier.wait(timeout=5)
+                try:
+                    created = create_order_from_cart(
+                        s,
+                        user_id=uid,
+                        address_id=aid,
+                        confirmation_id=conf_id,
+                        settings=settings,
+                        now=fixed_now,
+                    )
+                    outcome = f"CREATED:{created.id}"
+                except (EmptyCartError, OrderConflictError):
+                    outcome = "REJECTED"
+                with lock:
+                    outcomes.append(outcome)
+
+        t1 = threading.Thread(target=_create)
+        t2 = threading.Thread(target=_create)
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+
+        created_ids = [o.split(":", 1)[1] for o in outcomes if o.startswith("CREATED:")]
+        assert len(created_ids) == 1
+        assert outcomes.count("REJECTED") == 1
+
+        oid = created_ids[0]
+        with factory() as sim_session:
+            step = advance_order_once(sim_session, order_id=oid, now=fixed_now)
+            assert step.advanced is True and step.new_status == "ACCEPTED"
+
+        with TestClient(app) as client:
+            # ACCEPTED order cannot be cancelled by user on PG16 either.
+            assert client.post(f"/api/orders/{oid}/cancel", headers=headers).status_code == 409
+            detail = client.get(f"/api/orders/{oid}", headers=headers)
+            assert detail.status_code == 200
+            assert detail.json()["status"] == "ACCEPTED"
+            assert detail.json()["delivery"]["status"] == "ACCEPTED"
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_postgres_order_create_cancel_simulator_and_concurrency() -> None:
+    """Verify PostgreSQL order creation, row locking, snapshots, and concurrent single order."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key=SecretStr("pg-order-jwt-secret-key-32-chars-min!"),
+        delivery_avg_speed_kmh=25.0,
+    )
+    app = create_app(settings)
+
+    def _override_db() -> Generator[Session, None, None]:
+        session = factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    fixed_now = datetime(2026, 12, 23, 6, 30, tzinfo=UTC)
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_time] = lambda: fixed_now
+
+    try:
+        with factory() as session:
+            session.merge(
+                RestaurantModel(
+                    id="R990",
+                    name="PG Order Kitchen",
+                    city="Bengaluru",
+                    cuisine="South Indian",
+                    description="PG order test.",
+                    lat=12.9716,
+                    lng=77.5946,
+                    rating=4.5,
+                    open_hours="10:00-23:00",
+                    is_open=True,
+                    price_band=2,
+                )
+            )
+            session.merge(
+                DishModel(
+                    id="D9901",
+                    restaurant_id="R990",
+                    name="PG Order Dosa",
+                    veg_type="veg",
+                    jain_friendly=True,
+                    spice_level=1,
+                    allergens=["dairy"],
+                    price=Decimal("150.00"),
+                    prep_minutes=18,
+                    rating=4.5,
+                )
+            )
+            session.commit()
+
+        email = f"pg-order-{os.getpid()}@example.com"
+        with TestClient(app) as client:
+            reg = client.post(
+                "/api/auth/register",
+                json={"name": "PG Ord", "email": email, "password": "Strong-PG-Password-123"},
+            )
+            assert reg.status_code == 201
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            user_id = reg.json()["user"]["id"]
+            addr_id = client.post(
+                "/api/addresses",
+                headers=headers,
+                json={
+                    "label": "Home",
+                    "recipient_name": "PG Ord",
+                    "phone": "+919876543210",
+                    "line1": "100 Feet Rd",
+                    "city": "Bengaluru",
+                    "state": "Karnataka",
+                    "pincode": "560038",
+                    "lat": 12.9784,
+                    "lng": 77.6408,
+                    "is_default": True,
+                },
+            ).json()["id"]
+            client.post("/api/cart/items", headers=headers, json={"dish_id": "D9901", "quantity": 2})
+
+        with factory() as setup:
+            import uuid
+
+            uid = uuid.UUID(user_id)
+            aid = uuid.UUID(addr_id)
+            cart = CartRepository(setup).get_active_for_user(uid)
+            assert cart is not None
+            conf_id = f"CNF-PGORD{os.getpid()}"
+            OrderConfirmationRepository(setup).create(
+                confirmation_id=conf_id,
+                user_id=uid,
+                cart_id=cart.id,
+                cart_version=cart.version,
+                token_hash=hashlib.sha256(conf_id.encode()).hexdigest(),
+                snapshot_subtotal=Decimal("300.00"),
+                snapshot_delivery_fee=Decimal("0.00"),
+                snapshot_tax_amount=Decimal("0.00"),
+                snapshot_total_amount=Decimal("300.00"),
+                expires_at=fixed_now + timedelta(minutes=10),
+            )
+            setup.commit()
+
+        # Two concurrent order-creation calls on the same cart yield exactly ONE order.
+        barrier = threading.Barrier(2)
+        outcomes: list[str] = []
+        lock = threading.Lock()
+
+        def _create() -> None:
+            with factory() as s:
+                barrier.wait(timeout=5)
+                try:
+                    created = create_order_from_cart(
+                        s,
+                        user_id=uid,
+                        address_id=aid,
+                        confirmation_id=conf_id,
+                        settings=settings,
+                        now=fixed_now,
+                    )
+                    outcome = f"CREATED:{created.id}"
+                except (EmptyCartError, OrderConflictError):
+                    outcome = "REJECTED"
+                with lock:
+                    outcomes.append(outcome)
+
+        t1 = threading.Thread(target=_create)
+        t2 = threading.Thread(target=_create)
+        t1.start()
+        t2.start()
+        t1.join(timeout=10)
+        t2.join(timeout=10)
+
+        created_ids = [o.split(":", 1)[1] for o in outcomes if o.startswith("CREATED:")]
+        assert len(created_ids) == 1
+        assert outcomes.count("REJECTED") == 1
+
+        oid = created_ids[0]
+        with factory() as sim_session:
+            step = advance_order_once(sim_session, order_id=oid, now=fixed_now)
+            assert step.advanced is True and step.new_status == "ACCEPTED"
+
+        with TestClient(app) as client:
+            # ACCEPTED order cannot be cancelled by user on PG16 either.
+            assert client.post(f"/api/orders/{oid}/cancel", headers=headers).status_code == 409
+            detail = client.get(f"/api/orders/{oid}", headers=headers)
+            assert detail.status_code == 200
+            assert detail.json()["status"] == "ACCEPTED"
+            assert detail.json()["delivery"]["status"] == "ACCEPTED"
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

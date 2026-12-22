@@ -17,6 +17,7 @@ from app.api.routes import (
     addresses_router,
     auth_router,
     cart_router,
+    orders_router,
     profile_router,
     restaurants_router,
 )
@@ -73,6 +74,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(addresses_router)
     application.include_router(restaurants_router)
     application.include_router(cart_router)
+    application.include_router(orders_router)
 
     # Strip raw request `input` values from FastAPI 422 responses so passwords
     # and other sensitive fields are never echoed back on validation errors.
