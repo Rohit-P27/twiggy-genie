@@ -328,7 +328,16 @@ def test_tools_list_exposes_only_phase13_discovery_tools_with_valid_schemas(
         assert resp.status_code == 200
         tools = {t["name"]: t for t in resp.json()["result"]["tools"]}
 
-    assert set(tools.keys()) == {"search_restaurants", "get_menu"}
+    assert {"search_restaurants", "get_menu"}.issubset(tools.keys())
+    assert set(tools.keys()) == {
+        "search_restaurants",
+        "get_menu",
+        "add_to_cart",
+        "view_cart",
+        "update_cart_item",
+        "remove_cart_item",
+        "clear_cart",
+    }
 
     sr = tools["search_restaurants"]
     assert "untrusted" in sr["description"].lower()

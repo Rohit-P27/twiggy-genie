@@ -6,7 +6,7 @@ from mcp.server.fastmcp import FastMCP
 
 from app.core.config import Settings
 from app.mcp.runtime import SessionOverridesProvider
-from app.mcp.tools import register_discovery_tools
+from app.mcp.tools import register_cart_tools, register_discovery_tools
 
 
 def register_tools(
@@ -17,13 +17,19 @@ def register_tools(
 ) -> None:
     """Register Twiggy Genie MCP tools on the provided FastMCP instance.
 
-    Phase 13 registers the two read-only discovery tools:
-    - ``search_restaurants``
-    - ``get_menu``
+    - Phase 13 (discovery): ``search_restaurants``, ``get_menu``
+    - Phase 14 (cart): ``add_to_cart``, ``view_cart``, ``update_cart_item``,
+      ``remove_cart_item``, ``clear_cart``
 
-    Cart, order, and confirmation tools belong to Phases 14–16.
+    Order preview, confirmation, placement, tracking, and cancellation belong
+    to Phases 15–16.
     """
     register_discovery_tools(
+        mcp_server,
+        settings=settings,
+        dependency_overrides_provider=dependency_overrides_provider,
+    )
+    register_cart_tools(
         mcp_server,
         settings=settings,
         dependency_overrides_provider=dependency_overrides_provider,

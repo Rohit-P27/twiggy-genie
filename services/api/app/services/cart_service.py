@@ -215,6 +215,11 @@ def add_cart_item(
     if restaurant is None or not restaurant.is_open:
         raise RestaurantUnavailableError("Restaurant is currently unavailable to accept orders.")
 
+    # Validate caller-supplied address ownership before mutating or committing
+    # the cart so an unauthorized/unknown address_id never leaves partial state.
+    if address_id is not None:
+        _resolve_address(session, user_id=user_id, address_id=address_id)
+
     user_repo = UserRepository(session)
     cart_repo = CartRepository(session)
     try:

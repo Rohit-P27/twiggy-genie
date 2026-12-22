@@ -242,7 +242,15 @@ def test_initialize_notification_and_discovery_tools_list(mcp_env: dict[str, Any
         )
         assert tools_resp.status_code == 200
         tool_names = sorted(t["name"] for t in tools_resp.json()["result"]["tools"])
-        assert tool_names == ["get_menu", "search_restaurants"]
+        assert tool_names == [
+            "add_to_cart",
+            "clear_cart",
+            "get_menu",
+            "remove_cart_item",
+            "search_restaurants",
+            "update_cart_item",
+            "view_cart",
+        ]
 
 
 def test_official_mcp_client_connects_and_lists_discovery_tools(mcp_env: dict[str, Any]) -> None:
@@ -278,7 +286,15 @@ def test_official_mcp_client_connects_and_lists_discovery_tools(mcp_env: dict[st
         server_name, protocol_version, tools = anyio.run(_run_client)
         assert server_name == "Twiggy Genie"
         assert protocol_version
-        assert sorted(t.name for t in tools) == ["get_menu", "search_restaurants"]
+        assert sorted(t.name for t in tools) == [
+            "add_to_cart",
+            "clear_cart",
+            "get_menu",
+            "remove_cart_item",
+            "search_restaurants",
+            "update_cart_item",
+            "view_cart",
+        ]
     finally:
         server.should_exit = True
         thread.join(timeout=5.0)
@@ -613,7 +629,15 @@ def test_repeated_app_lifespan_recreates_mcp_session_manager(mcp_env: dict[str, 
             )
             assert tools_resp.status_code == 200
             tool_names = sorted(t["name"] for t in tools_resp.json()["result"]["tools"])
-            assert tool_names == ["get_menu", "search_restaurants"]
+            assert tool_names == [
+                "add_to_cart",
+                "clear_cart",
+                "get_menu",
+                "remove_cart_item",
+                "search_restaurants",
+                "update_cart_item",
+                "view_cart",
+            ]
 
     # Every lifespan cycle must receive a distinct FastMCP and session manager instance.
     assert len({id(server) for server in seen_servers}) == 3
