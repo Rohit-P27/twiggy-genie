@@ -52,11 +52,37 @@ class Settings(BaseSettings):
     jwt_access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
     # Average straight-line delivery speed (km/h) used by the Haversine ETA engine.
     delivery_avg_speed_kmh: float = Field(default=25.0, gt=0.0, le=120.0)
+    # Official MCP Streamable HTTP transport settings (Phase 12 foundation).
+    mcp_enabled: bool = True
+    mcp_path: str = Field(
+        default="/mcp",
+        min_length=2,
+        max_length=64,
+        pattern=r"^/[A-Za-z0-9/_-]*[A-Za-z0-9_-]$",
+    )
+    mcp_stateless_http: bool = True
+    mcp_json_response: bool = True
+    mcp_allowed_hosts: str = "127.0.0.1:*,localhost:*"
+    mcp_allowed_origins: str = ""
 
     @property
     def cors_origins_list(self) -> list[str]:
         """Return parsed CORS origins with whitespace and empty entries removed."""
         return [origin.strip() for origin in self.cors_allowed_origins.split(",") if origin.strip()]
+
+    @property
+    def mcp_allowed_hosts_list(self) -> list[str]:
+        """Return parsed Host header patterns permitted by MCP DNS rebinding protection."""
+        return [host.strip() for host in self.mcp_allowed_hosts.split(",") if host.strip()]
+
+    @property
+    def mcp_allowed_origins_list(self) -> list[str]:
+        """Return allowed Origin values for MCP transport, defaulting to CORS origins."""
+        if self.mcp_allowed_origins.strip():
+            return [
+                origin.strip() for origin in self.mcp_allowed_origins.split(",") if origin.strip()
+            ]
+        return self.cors_origins_list
 
     @model_validator(mode="after")
     def validate_cors_origins(self) -> Settings:
@@ -97,6 +123,18 @@ class Settings(BaseSettings):
         """Ensure delivery speed is a finite positive number (never NaN/Inf)."""
         if not math.isfinite(self.delivery_avg_speed_kmh) or self.delivery_avg_speed_kmh <= 0:
             raise ValueError("DELIVERY_AVG_SPEED_KMH must be a finite positive number.")
+        return self
+
+    @model_validator(mode="after")
+    def validate_mcp_settings(self) -> Settings:
+        """Ensure MCP transport security host allowlist is explicit and safe."""
+        if "//" in self.mcp_path:
+            raise ValueError("MCP_PATH must not contain consecutive slashes.")
+        hosts = self.mcp_allowed_hosts_list
+        if not hosts:
+            raise ValueError("MCP_ALLOWED_HOSTS must define at least one host pattern.")
+        if self.app_env in {"staging", "production"} and "*" in hosts:
+            raise ValueError("Wildcard MCP_ALLOWED_HOSTS '*' is not permitted in production.")
         return self
 
 

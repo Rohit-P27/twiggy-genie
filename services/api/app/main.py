@@ -12,6 +12,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
+from starlette.routing import Route
 
 from app.api.routes import (
     addresses_router,
@@ -23,6 +24,7 @@ from app.api.routes import (
 )
 from app.core.config import Settings, get_settings
 from app.db.session import dispose_default_engine
+from app.mcp.server import MCPAuthASGIApp, create_mcp_server
 
 
 class HealthResponse(BaseModel):
@@ -42,11 +44,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # Disable interactive OpenAPI UIs in production to reduce surface exposure.
     docs_enabled = resolved_settings.app_env != "production"
+    mcp_server = create_mcp_server(resolved_settings) if resolved_settings.mcp_enabled else None
+    mcp_asgi_app: MCPAuthASGIApp | None = None
 
     @asynccontextmanager
     async def lifespan(_app: FastAPI) -> AsyncIterator[None]:
-        yield
-        dispose_default_engine()
+        try:
+            if mcp_asgi_app is not None:
+                async with mcp_asgi_app.run() as active_mcp_server:
+                    _app.state.mcp_server = active_mcp_server
+                    yield
+            else:
+                yield
+        finally:
+            dispose_default_engine()
 
     application = FastAPI(
         title=resolved_settings.app_name,
@@ -58,16 +69,42 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     application.state.settings = resolved_settings
+    application.state.mcp_server = mcp_server
 
-    # CORS stays intentionally narrow: only methods and headers required by
-    # /health, /api/auth/*, /api/profile, /api/addresses, /api/restaurants, and /api/cart.
+    # CORS stays intentionally narrow: only headers required by the REST API
+    # and the remote MCP Streamable HTTP transport.
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins_list,
         allow_credentials=False,
         allow_methods=["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-        allow_headers=["Authorization", "Content-Type"],
+        allow_headers=[
+            "Authorization",
+            "Content-Type",
+            "Accept",
+            "Mcp-Session-Id",
+            "MCP-Protocol-Version",
+        ],
+        expose_headers=["Mcp-Session-Id"],
     )
+
+    if mcp_server is not None:
+        mcp_asgi_app = MCPAuthASGIApp(
+            mcp_server,
+            resolved_settings,
+            dependency_overrides_provider=lambda: application.dependency_overrides,
+        )
+        # Register both exact and trailing-slash paths directly as ASGI routes so
+        # every HTTP method enforces Bearer auth without unauthenticated 307 redirects.
+        for path in (resolved_settings.mcp_path, f"{resolved_settings.mcp_path}/"):
+            application.router.routes.append(
+                Route(
+                    path,
+                    endpoint=mcp_asgi_app,
+                    methods=["GET", "POST", "DELETE"],
+                    include_in_schema=False,
+                )
+            )
 
     application.include_router(auth_router)
     application.include_router(profile_router)
