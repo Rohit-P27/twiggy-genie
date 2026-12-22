@@ -6,6 +6,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
+from pydantic import ValidationError
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -32,6 +33,11 @@ from app.services.delivery_service import (
     estimate_delivery,
 )
 from app.services.profile_service import AddressNotFoundError
+from app.services.safety_service import (
+    SafetyViolationError,
+    evaluate_cart_safety,
+    get_effective_safety_profile,
+)
 
 
 class DishNotFoundError(LookupError):
@@ -150,6 +156,10 @@ def _build_cart_response(
             )
         except (MissingCoordinatesError, InvalidCoordinatesError, DeliveryEstimateError) as exc:
             unavailable_reason = str(exc)
+        except ValidationError:
+            unavailable_reason = (
+                "Delivery estimate is unavailable for the selected restaurant and address distance."
+            )
 
     return CartDetailResponse(
         cart_id=cart.id,
@@ -220,6 +230,27 @@ def add_cart_item(
             )
 
         cart_repo.add_or_increment_item(cart=cart, dish=dish, quantity=quantity)
+
+        # Re-read flushed cart items, authoritative dishes, and profile for FULL cart safety.
+        flushed_items = cart_repo.list_items(cart.id)
+        projected_ids = sorted({item.dish_id for item in flushed_items})
+        dish_map = {row.id: row for row in DishRepository(session).get_by_ids(projected_ids)}
+        projected_pairs = [
+            (dish_map[item.dish_id], item.quantity)
+            for item in flushed_items
+            if item.dish_id in dish_map
+        ]
+        diet, excluded_allergens, default_budget = get_effective_safety_profile(session, user_id)
+        decision = evaluate_cart_safety(
+            dishes_and_quantities=projected_pairs,
+            diet=diet,
+            excluded_allergens=excluded_allergens,
+            default_budget=default_budget,
+            is_order_attempt=False,
+        )
+        if not decision.eligible:
+            raise SafetyViolationError(decision)
+
         session.commit()
     except ValueError:
         session.rollback()
@@ -262,6 +293,27 @@ def update_cart_item(
         updated = cart_repo.update_item_quantity(cart=cart, dish_id=dish_id, quantity=quantity)
         if updated is None:
             raise CartItemNotFoundError("Cart item not found.")
+
+        # Revalidate the COMPLETE flushed projected cart against the user's current profile.
+        flushed_items = cart_repo.list_items(cart.id)
+        projected_ids = sorted({item.dish_id for item in flushed_items})
+        dish_map = {row.id: row for row in DishRepository(session).get_by_ids(projected_ids)}
+        projected_pairs = [
+            (dish_map[item.dish_id], item.quantity)
+            for item in flushed_items
+            if item.dish_id in dish_map
+        ]
+        diet, excluded_allergens, default_budget = get_effective_safety_profile(session, user_id)
+        decision = evaluate_cart_safety(
+            dishes_and_quantities=projected_pairs,
+            diet=diet,
+            excluded_allergens=excluded_allergens,
+            default_budget=default_budget,
+            is_order_attempt=False,
+        )
+        if not decision.eligible:
+            raise SafetyViolationError(decision)
+
         session.commit()
     except (CartItemNotFoundError, ValueError):
         session.rollback()

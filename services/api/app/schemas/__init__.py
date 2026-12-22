@@ -68,6 +68,12 @@ from app.schemas.restaurant import (
     RestaurantSummary,
     SortOrder,
 )
+from app.schemas.safety import (
+    SafetyDecision,
+    SafetyPolicyName,
+    SafetyViolation,
+    SafetyViolationCode,
+)
 from app.schemas.user import (
     AddressSchema,
     UserLoginRequest,
@@ -130,6 +136,10 @@ __all__ = [
     "RestaurantSortField",
     "RestaurantSource",
     "RestaurantSummary",
+    "SafetyDecision",
+    "SafetyPolicyName",
+    "SafetyViolation",
+    "SafetyViolationCode",
     "SortOrder",
     "TokenResponse",
     "UpdateCartItemRequest",

@@ -43,6 +43,11 @@ from app.services.cart_service import RestaurantUnavailableError
 from app.services.delivery_service import CrossRestaurantDishError, estimate_delivery
 from app.services.order_lifecycle import USER_CANCELLABLE_STATUSES, transition_order_status
 from app.services.profile_service import AddressNotFoundError
+from app.services.safety_service import (
+    AdditionalConfirmationRequiredError,
+    SafetyViolationError,
+    evaluate_order_safety,
+)
 
 
 class EmptyCartError(ValueError):
@@ -214,6 +219,27 @@ def create_order_from_cart(
                 f"Dish(es) do not belong to cart restaurant '{cart.restaurant_id}': "
                 f"{', '.join(foreign)}."
             )
+
+        # Enforce authoritative pre-order safety policy (diet, allergen, unknown allergen,
+        # user budget, and INR 2,000 additional-confirmation threshold).
+        safety_pairs = [
+            (dish_map[item.dish_id], item.quantity)
+            for item in sorted(cart.items, key=lambda row: row.dish_id)
+        ]
+        safety_decision = evaluate_order_safety(
+            session,
+            user_id=user_id,
+            dishes_and_quantities=safety_pairs,
+            delivery_fee=delivery_fee,
+            tax_amount=tax_amount,
+        )
+        if not safety_decision.eligible:
+            only_confirmation = all(
+                v.code == "ADDITIONAL_CONFIRMATION_REQUIRED" for v in safety_decision.violations
+            )
+            if only_confirmation:
+                raise AdditionalConfirmationRequiredError(safety_decision)
+            raise SafetyViolationError(safety_decision)
 
         # Reuse Phase 08 Delivery Engine (validates both endpoint coordinates).
         eta_estimate = estimate_delivery(

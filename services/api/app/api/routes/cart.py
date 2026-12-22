@@ -30,6 +30,18 @@ from app.services.cart_service import (
     update_cart_item,
 )
 from app.services.profile_service import AddressNotFoundError
+from app.services.safety_service import SafetyViolationError
+
+
+def _safety_http_exception(exc: SafetyViolationError) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+        detail={
+            "message": str(exc),
+            "safety_decision": exc.decision.model_dump(mode="json"),
+        },
+    )
+
 
 router = APIRouter(prefix="/api/cart", tags=["cart"])
 
@@ -97,6 +109,8 @@ def post_cart_item(
         CartConflictError,
     ) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SafetyViolationError as exc:
+        raise _safety_http_exception(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -134,6 +148,8 @@ def patch_cart_item(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
     except (CartNotActiveError, CartConflictError) as exc:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SafetyViolationError as exc:
+        raise _safety_http_exception(exc) from exc
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,

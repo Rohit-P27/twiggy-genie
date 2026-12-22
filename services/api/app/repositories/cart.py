@@ -172,3 +172,12 @@ class CartRepository:
         cart.version += 1
         self._session.flush()
         return True
+
+    def list_items(self, cart_id: uuid.UUID) -> list[CartItemModel]:
+        """Return current persisted/flushed items for a cart in deterministic order."""
+        stmt = (
+            select(CartItemModel)
+            .where(CartItemModel.cart_id == cart_id)
+            .order_by(CartItemModel.dish_id.asc())
+        )
+        return list(self._session.scalars(stmt).all())
