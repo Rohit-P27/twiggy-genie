@@ -660,3 +660,122 @@ def test_postgres_delivery_estimate_real_entities() -> None:
                 )
     finally:
         engine.dispose()
+
+
+def test_postgres_cart_concurrency_and_eta() -> None:
+    """Verify PostgreSQL row-locked concurrent same-dish adds, version, and ETA integration."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key=SecretStr("pg-cart-jwt-secret-key-32-chars-min!!"),
+        delivery_avg_speed_kmh=25.0,
+    )
+    app = create_app(settings)
+
+    def _override_db() -> Generator[Session, None, None]:
+        session = factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    fixed_now = datetime(2026, 12, 23, 6, 30, tzinfo=UTC)
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_time] = lambda: fixed_now
+
+    try:
+        with factory() as session:
+            session.merge(
+                RestaurantModel(
+                    id="R980",
+                    name="PG Cart Kitchen",
+                    city="Bengaluru",
+                    cuisine="South Indian",
+                    description="PG cart test.",
+                    lat=12.9716,
+                    lng=77.5946,
+                    rating=4.5,
+                    open_hours="10:00-23:00",
+                    is_open=True,
+                    price_band=2,
+                )
+            )
+            session.merge(
+                DishModel(
+                    id="D9801",
+                    restaurant_id="R980",
+                    name="PG Idli",
+                    veg_type="veg",
+                    jain_friendly=True,
+                    spice_level=0,
+                    allergens=["gluten"],
+                    price=Decimal("100.50"),
+                    prep_minutes=15,
+                    rating=4.5,
+                )
+            )
+            session.commit()
+
+        email = f"pg-cart-{os.getpid()}@example.com"
+        with TestClient(app) as client:
+            reg = client.post(
+                "/api/auth/register",
+                json={"name": "PG Cart", "email": email, "password": "Strong-PG-Password-123"},
+            )
+            assert reg.status_code == 201
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+            client.post(
+                "/api/addresses",
+                headers=headers,
+                json={
+                    "label": "Home",
+                    "recipient_name": "PG Cart",
+                    "phone": "+919876543210",
+                    "line1": "100 Feet Rd",
+                    "city": "Bengaluru",
+                    "state": "Karnataka",
+                    "pincode": "560038",
+                    "lat": 12.9784,
+                    "lng": 77.6408,
+                    "is_default": True,
+                },
+            )
+
+            barrier = threading.Barrier(2)
+            statuses: list[int] = []
+            lock = threading.Lock()
+
+            def _add() -> None:
+                barrier.wait(timeout=5)
+                resp = client.post(
+                    "/api/cart/items",
+                    headers=headers,
+                    json={"dish_id": "D9801", "quantity": 1},
+                )
+                with lock:
+                    statuses.append(resp.status_code)
+
+            t1 = threading.Thread(target=_add)
+            t2 = threading.Thread(target=_add)
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+
+            assert sorted(statuses) == [200, 200]
+            cart = client.get("/api/cart", headers=headers).json()
+            assert len(cart["items"]) == 1
+            assert cart["items"][0]["quantity"] == 2
+            assert Decimal(str(cart["subtotal"])) == Decimal("201.00")
+            assert cart["version"] == 3
+            assert cart["delivery_estimate"]["total_eta_minutes"] == 28
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
