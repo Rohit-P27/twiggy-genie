@@ -197,6 +197,13 @@ class DishRepository:
     def get_by_id(self, dish_id: str) -> DishModel | None:
         return self._session.get(DishModel, dish_id)
 
+    def get_by_ids(self, dish_ids: list[str]) -> list[DishModel]:
+        """Fetch multiple dishes by ID in a single parameterized query."""
+        if not dish_ids:
+            return []
+        stmt = select(DishModel).where(DishModel.id.in_(dish_ids))
+        return list(self._session.scalars(stmt).all())
+
     def list_for_restaurant(
         self,
         restaurant_id: str,

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from functools import lru_cache
 from pathlib import Path
 from typing import Literal
@@ -49,6 +50,8 @@ class Settings(BaseSettings):
     jwt_issuer: str = Field(default="twiggy-genie-api", min_length=1, max_length=128)
     jwt_audience: str = Field(default="twiggy-genie-client", min_length=1, max_length=128)
     jwt_access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
+    # Average straight-line delivery speed (km/h) used by the Haversine ETA engine.
+    delivery_avg_speed_kmh: float = Field(default=25.0, gt=0.0, le=120.0)
 
     @property
     def cors_origins_list(self) -> list[str]:
@@ -87,6 +90,13 @@ class Settings(BaseSettings):
         raw_secret = self.jwt_secret_key.get_secret_value()
         if not raw_secret.strip() or len(raw_secret) < 32:
             raise ValueError("JWT_SECRET_KEY must be a non-blank string of at least 32 characters.")
+        return self
+
+    @model_validator(mode="after")
+    def validate_delivery_settings(self) -> Settings:
+        """Ensure delivery speed is a finite positive number (never NaN/Inf)."""
+        if not math.isfinite(self.delivery_avg_speed_kmh) or self.delivery_avg_speed_kmh <= 0:
+            raise ValueError("DELIVERY_AVG_SPEED_KMH must be a finite positive number.")
         return self
 
 

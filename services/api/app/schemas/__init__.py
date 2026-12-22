@@ -17,6 +17,7 @@ from app.schemas.delivery import (
     DeliveryEstimateResponse,
     DeliveryStatusUpdateRequest,
     DeliveryTrackingResponse,
+    DetailedDeliveryEstimateResponse,
     EtaBreakdownSchema,
 )
 from app.schemas.dish import (
@@ -83,6 +84,7 @@ __all__ = [
     "DeliveryEstimateResponse",
     "DeliveryStatusUpdateRequest",
     "DeliveryTrackingResponse",
+    "DetailedDeliveryEstimateResponse",
     "DishResponse",
     "DishSource",
     "EtaBreakdownSchema",

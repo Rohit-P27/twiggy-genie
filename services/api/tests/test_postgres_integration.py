@@ -6,7 +6,7 @@ import hashlib
 import os
 import threading
 from collections.abc import Generator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -32,6 +32,8 @@ from app.repositories import (
     OrderRepository,
     UserRepository,
 )
+from app.services.delivery_service import estimate_delivery
+from app.services.profile_service import AddressNotFoundError
 
 _SERVICE_ROOT = Path(__file__).resolve().parents[1]
 _TEST_POSTGRES_URL = os.environ.get("TEST_POSTGRES_URL")
@@ -567,4 +569,94 @@ def test_postgres_menu_allergen_jsonb_and_filters() -> None:
             assert {d["id"] for d in with_unknown.json()["items"]} == {"D9601", "D9603"}
     finally:
         app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_postgres_delivery_estimate_real_entities() -> None:
+    """Verify read-only Haversine ETA estimation and ownership enforcement on PostgreSQL."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    try:
+        with factory() as session:
+            users = UserRepository(session)
+            alice = users.create(name="PG Deliv", email="pg-deliv@example.com", password_hash="ha")
+            bob = users.create(name="PG Other", email="pg-other@example.com", password_hash="hb")
+            alice_addr = users.add_address(
+                user_id=alice.id,
+                label="Home",
+                line1="100 Feet Rd",
+                city="Bengaluru",
+                state="Karnataka",
+                pincode="560038",
+                lat=12.9784,
+                lng=77.6408,
+            )
+            bob_addr = users.add_address(
+                user_id=bob.id,
+                label="Bob Home",
+                line1="Koramangala",
+                city="Bengaluru",
+                state="Karnataka",
+                pincode="560034",
+                lat=12.9352,
+                lng=77.6245,
+            )
+            session.merge(
+                RestaurantModel(
+                    id="R970",
+                    name="PG Delivery Kitchen",
+                    city="Bengaluru",
+                    cuisine="South Indian",
+                    description="PG delivery test.",
+                    lat=12.9716,
+                    lng=77.5946,
+                    rating=4.5,
+                    open_hours="10:00-23:00",
+                    is_open=True,
+                    price_band=2,
+                )
+            )
+            session.merge(
+                DishModel(
+                    id="D9701",
+                    restaurant_id="R970",
+                    name="PG Dosa",
+                    veg_type="veg",
+                    jain_friendly=True,
+                    spice_level=1,
+                    allergens=["dairy"],
+                    price=Decimal("150.00"),
+                    prep_minutes=18,
+                    rating=4.5,
+                )
+            )
+            session.commit()
+
+            now = datetime(2026, 12, 23, 6, 30, tzinfo=UTC)
+            est = estimate_delivery(
+                session,
+                restaurant_id="R970",
+                address_id=alice_addr.id,
+                dish_ids=["D9701"],
+                user_id=alice.id,
+                settings=Settings(delivery_avg_speed_kmh=25.0),
+                calculated_at=now,
+            )
+            assert est.prep_minutes == 18
+            assert est.travel_minutes == 13
+            assert est.total_eta_minutes == 31
+            assert est.estimated_delivery_at == datetime(2026, 12, 23, 7, 1, tzinfo=UTC)
+
+            with pytest.raises(AddressNotFoundError):
+                estimate_delivery(
+                    session,
+                    restaurant_id="R970",
+                    address_id=bob_addr.id,
+                    dish_ids=["D9701"],
+                    user_id=alice.id,
+                )
+    finally:
         engine.dispose()
