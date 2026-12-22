@@ -6,6 +6,7 @@ import uuid
 from decimal import Decimal
 
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.models import AddressModel, UserModel, UserProfileModel
@@ -47,6 +48,36 @@ class UserRepository:
     def get_profile(self, user_id: uuid.UUID) -> UserProfileModel | None:
         stmt = select(UserProfileModel).where(UserProfileModel.user_id == user_id)
         return self._session.scalar(stmt)
+
+    def lock_user_for_update(self, user_id: uuid.UUID) -> None:
+        """Serialize concurrent per-user default-address mutations in PostgreSQL."""
+        bind = self._session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            self._session.execute(
+                select(UserModel.id).where(UserModel.id == user_id).with_for_update()
+            )
+
+    def get_or_create_profile(self, user_id: uuid.UUID) -> UserProfileModel:
+        """Return the user's profile, safely creating a default row if missing."""
+        profile = self.get_profile(user_id)
+        if profile is not None:
+            return profile
+
+        profile = UserProfileModel(
+            user_id=user_id,
+            dietary_preference="veg",
+            allergens=[],
+        )
+        try:
+            with self._session.begin_nested():
+                self._session.add(profile)
+                self._session.flush()
+            return profile
+        except IntegrityError:
+            existing = self.get_profile(user_id)
+            if existing is None:
+                raise
+            return existing
 
     def upsert_profile(
         self,
@@ -113,6 +144,7 @@ class UserRepository:
         city: str,
         state: str,
         pincode: str,
+        country: str = "India",
         label: str | None = None,
         recipient_name: str | None = None,
         phone: str | None = None,
@@ -134,6 +166,7 @@ class UserRepository:
             landmark=landmark,
             city=city,
             state=state,
+            country=country,
             pincode=pincode,
             lat=lat,
             lng=lng,
@@ -175,6 +208,10 @@ class UserRepository:
         self._session.delete(address)
         self._session.flush()
         return True
+
+    def clear_default_address(self, user_id: uuid.UUID) -> None:
+        """Clear `is_default` on any currently default address owned by the user."""
+        self._clear_default_address(user_id)
 
     def _clear_default_address(self, user_id: uuid.UUID) -> None:
         stmt = (

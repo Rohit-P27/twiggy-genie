@@ -25,6 +25,7 @@ erDiagram
         varchar landmark
         varchar city
         varchar state
+        varchar country
         varchar pincode
         float lat
         float lng

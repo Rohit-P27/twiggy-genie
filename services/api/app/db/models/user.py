@@ -81,6 +81,7 @@ class AddressModel(TimestampMixin, Base):
         CheckConstraint("length(trim(line1)) > 0", name="line1_nonblank"),
         CheckConstraint("length(trim(city)) > 0", name="city_nonblank"),
         CheckConstraint("length(trim(state)) > 0", name="state_nonblank"),
+        CheckConstraint("length(trim(country)) > 0", name="country_nonblank"),
         CheckConstraint("length(pincode) = 6", name="pincode_length"),
         CheckConstraint("updated_at >= created_at", name="timestamps_ordered"),
         Index("ix_addresses_user_id", "user_id"),
@@ -108,6 +109,12 @@ class AddressModel(TimestampMixin, Base):
     landmark: Mapped[str | None] = mapped_column(String(150), nullable=True)
     city: Mapped[str] = mapped_column(String(100), nullable=False)
     state: Mapped[str] = mapped_column(String(100), nullable=False)
+    country: Mapped[str] = mapped_column(
+        String(64),
+        nullable=False,
+        default="India",
+        server_default="India",
+    )
     pincode: Mapped[str] = mapped_column(String(6), nullable=False)
     lat: Mapped[float | None] = mapped_column(Float, nullable=True)
     lng: Mapped[float | None] = mapped_column(Float, nullable=True)

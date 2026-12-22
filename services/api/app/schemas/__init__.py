@@ -29,6 +29,13 @@ from app.schemas.order import (
     OrderResponse,
     PlaceOrderRequest,
 )
+from app.schemas.profile import (
+    AddressCreateRequest,
+    AddressResponse,
+    AddressUpdateRequest,
+    ProfileResponse,
+    ProfileUpdateRequest,
+)
 from app.schemas.restaurant import (
     RestaurantResponse,
     RestaurantSource,
@@ -45,7 +52,10 @@ from app.schemas.user import (
 
 __all__ = [
     "AddToCartRequest",
+    "AddressCreateRequest",
+    "AddressResponse",
     "AddressSchema",
+    "AddressUpdateRequest",
     "AuthLoginRequest",
     "AuthRegisterRequest",
     "AuthUserResponse",
@@ -64,6 +74,8 @@ __all__ = [
     "OrderPreviewResponse",
     "OrderResponse",
     "PlaceOrderRequest",
+    "ProfileResponse",
+    "ProfileUpdateRequest",
     "RemoveCartItemRequest",
     "RestaurantResponse",
     "RestaurantSource",

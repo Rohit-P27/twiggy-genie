@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app.api.routes import auth_router
+from app.api.routes import addresses_router, auth_router, profile_router
 from app.core.config import Settings, get_settings
 from app.db.session import dispose_default_engine
 
@@ -53,16 +53,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = resolved_settings
 
     # CORS stays intentionally narrow: only methods and headers required by
-    # /health and /api/auth/* are permitted, with no wildcard origins.
+    # /health, /api/auth/*, /api/profile, and /api/addresses are permitted.
     application.add_middleware(
         CORSMiddleware,
         allow_origins=resolved_settings.cors_origins_list,
         allow_credentials=False,
-        allow_methods=["GET", "POST", "OPTIONS"],
+        allow_methods=["GET", "POST", "PUT", "DELETE", "OPTIONS"],
         allow_headers=["Authorization", "Content-Type"],
     )
 
     application.include_router(auth_router)
+    application.include_router(profile_router)
+    application.include_router(addresses_router)
 
     # Strip raw request `input` values from FastAPI 422 responses so passwords
     # and other sensitive fields are never echoed back on validation errors.

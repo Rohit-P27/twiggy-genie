@@ -24,7 +24,8 @@ services/api/
 │   ├── script.py.mako
 │   └── versions/
 │       ├── 0001_initial_schema.py    # Initial 11-table migration (upgrade + downgrade)
-│       └── 0002_integrity_hardening.py # Composite FKs, cart_items.restaurant_id, status sync
+│       ├── 0002_integrity_hardening.py # Composite FKs, cart_items.restaurant_id, status sync
+│       └── 0003_add_address_country.py # addresses.country (default 'India', non-blank CHECK)
 └── app/
     ├── db/
     │   ├── base.py                   # NAMING_CONVENTION, Base, TimestampMixin, utc_now()
@@ -71,7 +72,7 @@ Settings live in `services/api/app/core/config.py`:
 
 ### Users, Profiles, and Addresses
 - **`users`**: lowercase email enforced by `CHECK (email = lower(email))` + unique index `ix_users_email`; non-blank `name` and `password_hash` (never plaintext); `updated_at >= created_at`.
-- **`addresses`**: FK `user_id -> users.id ON DELETE CASCADE`; `UNIQUE(id, user_id)` (`uq_addresses_id_user`) enables ownership-enforcing composite FK from `user_profiles`; `lat`/`lng` must be both null or both present and in valid bounds; 6-character `pincode`; non-blank `line1`, `city`, `state`; partial unique index `uq_addresses_user_default` enforces at most one default address per user (`WHERE is_default = true` on PostgreSQL, `WHERE is_default = 1` on SQLite).
+- **`addresses`**: FK `user_id -> users.id ON DELETE CASCADE`; `UNIQUE(id, user_id)` (`uq_addresses_id_user`) enables ownership-enforcing composite FK from `user_profiles`; `lat`/`lng` must be both null or both present and in valid bounds; 6-character `pincode`; non-blank `line1`, `city`, `state`, `country` (default `'India'`, added in migration `0003`); partial unique index `uq_addresses_user_default` enforces at most one default address per user (`WHERE is_default = true` on PostgreSQL, `WHERE is_default = 1` on SQLite).
 - **`user_profiles`**: 1:1 with `users` (`UNIQUE(user_id)`); diet constrained to `('veg', 'jain', 'eggetarian', 'nonveg')`; `allergens` stored as `JSONB`/`JSON`; non-negative `default_budget`; composite FK `(default_address_id, user_id) -> addresses(id, user_id)` (`fk_user_profiles_default_address_user`, `use_alter=True`) guarantees a user cannot bind another user's address as their default. Migration `0002` emits PostgreSQL 15+ column-scoped `ON DELETE SET NULL (default_address_id)` on PostgreSQL (leaving `user_id` untouched) and `ON DELETE NO ACTION` on SQLite (paired with `UserRepository.delete_address_for_user()`, which clears `default_address_id` before deleting the address).
 
 ### Catalog (`restaurants` and `dishes`)

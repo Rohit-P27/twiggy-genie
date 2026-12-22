@@ -290,3 +290,105 @@ def test_postgres_auth_register_login_me_and_concurrent_duplicate() -> None:
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_postgres_profile_addresses_and_concurrent_defaults() -> None:
+    """Verify migration 0003, profile/address CRUD, and FOR UPDATE default swaps on PG16."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key=SecretStr("pg-profile-jwt-secret-key-32-chars-min!"),
+    )
+    app = create_app(settings)
+
+    def _override_db() -> Generator[Session, None, None]:
+        session = factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db_session] = _override_db
+    email = f"pg-prof-{os.getpid()}@example.com"
+    try:
+        with TestClient(app) as client:
+            reg = client.post(
+                "/api/auth/register",
+                json={"name": "PG Prof", "email": email, "password": "Strong-PG-Password-123"},
+            )
+            assert reg.status_code == 201
+            headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+            prof = client.put(
+                "/api/profile",
+                headers=headers,
+                json={"diet": "jain", "allergens": ["dairy"], "default_budget": "500.00"},
+            )
+            assert prof.status_code == 200
+            assert prof.json()["diet"] == "jain"
+
+            a1 = client.post(
+                "/api/addresses",
+                headers=headers,
+                json={
+                    "label": "Home",
+                    "recipient_name": "PG Prof",
+                    "phone": "+919876543210",
+                    "line1": "1 MG Rd",
+                    "city": "Bengaluru",
+                    "state": "Karnataka",
+                    "pincode": "560001",
+                },
+            ).json()["id"]
+            a2 = client.post(
+                "/api/addresses",
+                headers=headers,
+                json={
+                    "label": "Work",
+                    "recipient_name": "PG Prof",
+                    "phone": "+919876543210",
+                    "line1": "2 Church St",
+                    "city": "Bengaluru",
+                    "state": "Karnataka",
+                    "pincode": "560001",
+                },
+            ).json()["id"]
+
+            barrier = threading.Barrier(2)
+            statuses: list[int] = []
+            lock = threading.Lock()
+
+            def _swap(aid: str) -> None:
+                barrier.wait(timeout=5)
+                resp = client.put(f"/api/addresses/{aid}/default", headers=headers)
+                with lock:
+                    statuses.append(resp.status_code)
+
+            t1 = threading.Thread(target=_swap, args=(a1,))
+            t2 = threading.Thread(target=_swap, args=(a2,))
+            t1.start()
+            t2.start()
+            t1.join(timeout=10)
+            t2.join(timeout=10)
+            assert sorted(statuses) == [200, 200]
+
+            defaults = [
+                row
+                for row in client.get("/api/addresses", headers=headers).json()
+                if row["is_default"]
+            ]
+            assert len(defaults) == 1
+            assert (
+                client.get("/api/profile", headers=headers).json()["default_address_id"]
+                == (defaults[0]["id"])
+            )
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
