@@ -145,6 +145,7 @@ def create_order_from_cart(
     confirmation_id: str,
     delivery_fee: Decimal = Decimal("0.00"),
     tax_amount: Decimal = Decimal("0.00"),
+    expected_token_hash: str | None = None,
     settings: Settings | None = None,
     now: datetime | None = None,
 ) -> OrderDetailApiResponse:
@@ -152,7 +153,9 @@ def create_order_from_cart(
 
     This is an INTERNAL service method; callers (Phase 15 confirmation engine /
     Phase 16 MCP tools) must validate and consume the confirmation before or
-    within this flow. No client-supplied prices or totals are accepted.
+    within this flow. When ``expected_token_hash`` is provided, the confirmation
+    is atomically consumed in the exact same database transaction.
+    No client-supplied prices or totals are accepted.
     """
     if (
         not isinstance(delivery_fee, Decimal)
@@ -312,6 +315,22 @@ def create_order_from_cart(
             updated_at=ts,
         )
         delivery_repo.create(delivery)
+
+        # Atomically consume the confirmation inside the same transaction when
+        # called through the Phase 15 confirmation engine.
+        if expected_token_hash is not None:
+            consumed = conf_repo.consume_atomically(
+                confirmation_id=confirmation_id,
+                user_id=user_id,
+                cart_id=cart.id,
+                cart_version=cart.version,
+                token_hash=expected_token_hash,
+                now=ts,
+            )
+            if not consumed:
+                raise OrderValidationError(
+                    "Confirmation is expired, already consumed, or no longer matches the cart."
+                )
 
         # Transition cart atomically in the same transaction; never leave converted without order.
         cart.status = "CONVERTED"

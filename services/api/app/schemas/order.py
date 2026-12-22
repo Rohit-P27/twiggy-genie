@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,7 +22,10 @@ from app.domain.types import (
     RestaurantId,
     UserId,
 )
+from app.schemas.cart import CartAddressSummary, CartRestaurantSummary
+from app.schemas.delivery import DetailedDeliveryEstimateResponse
 from app.schemas.restaurant import PaginationMeta
+from app.schemas.safety import SafetyDecision
 from app.schemas.user import AddressSchema
 
 
@@ -257,3 +261,56 @@ class OrderListApiResponse(BaseModel):
 
     items: list[OrderDetailApiResponse]
     pagination: PaginationMeta
+
+
+class OrderPreviewApiResponse(BaseModel):
+    """Service-layer order preview response with optional single-use confirmation ID.
+
+    Always sets ``order_placed=False`` so callers never confuse a preview with
+    a placed order. For orders strictly exceeding INR 2,000, standard preview
+    sets ``requires_additional_confirmation=True`` and leaves ``confirmation_id``
+    and ``expires_at`` as ``None`` until explicit user approval is provided.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    order_placed: Literal[False] = False
+    confirmation_id: ConfirmationId | None = None
+    expires_at: AwareDatetime | None = None
+    cart_id: UUID
+    cart_version: int = Field(ge=1)
+    restaurant: CartRestaurantSummary
+    delivery_address: CartAddressSummary
+    items: list[OrderDishSnapshotResponse] = Field(min_length=1)
+    subtotal: MoneyAmount
+    delivery_fee: MoneyAmount
+    tax_amount: MoneyAmount
+    total_amount: MoneyAmount
+    delivery_estimate: DetailedDeliveryEstimateResponse | None = None
+    delivery_estimate_unavailable_reason: str | None = None
+    safety_decision: SafetyDecision
+    requires_additional_confirmation: bool = False
+    additional_confirmation_reason: str | None = None
+
+    @model_validator(mode="after")
+    def validate_preview_invariants(self) -> OrderPreviewApiResponse:
+        expected_subtotal = sum((item.item_subtotal for item in self.items), Decimal("0.00"))
+        if self.subtotal != expected_subtotal:
+            raise ValueError(
+                f"subtotal ({self.subtotal}) must equal "
+                f"sum of item subtotals ({expected_subtotal})."
+            )
+        expected_total = self.subtotal + self.delivery_fee + self.tax_amount
+        if self.total_amount != expected_total:
+            raise ValueError(
+                f"total_amount ({self.total_amount}) must equal "
+                f"subtotal + delivery_fee + tax_amount ({expected_total})."
+            )
+        if self.requires_additional_confirmation and self.confirmation_id is not None:
+            raise ValueError(
+                "Standard preview must not issue a confirmation_id when additional "
+                "confirmation is required."
+            )
+        if (self.confirmation_id is None) != (self.expires_at is None):
+            raise ValueError("confirmation_id and expires_at must be both present or both absent.")
+        return self

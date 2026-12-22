@@ -39,6 +39,7 @@ class OrderConfirmationRepository:
         snapshot_tax_amount: Decimal,
         snapshot_total_amount: Decimal,
         expires_at: datetime,
+        created_at: datetime | None = None,
     ) -> OrderConfirmationModel:
         cart = self._session.get(CartModel, cart_id)
         if cart is None or cart.user_id != user_id:
@@ -58,6 +59,9 @@ class OrderConfirmationRepository:
                 f"subtotal + delivery_fee + tax_amount ({expected_total})."
             )
 
+        kwargs: dict[str, object] = {}
+        if created_at is not None:
+            kwargs["created_at"] = created_at
         record = OrderConfirmationModel(
             id=confirmation_id,
             user_id=user_id,
@@ -69,6 +73,7 @@ class OrderConfirmationRepository:
             snapshot_tax_amount=snapshot_tax_amount,
             snapshot_total_amount=snapshot_total_amount,
             expires_at=expires_at,
+            **kwargs,
         )
         self._session.add(record)
         self._session.flush()
@@ -84,6 +89,22 @@ class OrderConfirmationRepository:
             OrderConfirmationModel.id == confirmation_id,
             OrderConfirmationModel.user_id == user_id,
         )
+        return self._session.scalar(stmt)
+
+    def get_by_id_for_user_for_update(
+        self,
+        *,
+        user_id: uuid.UUID,
+        confirmation_id: str,
+    ) -> OrderConfirmationModel | None:
+        """Fetch an owned confirmation row with a PostgreSQL FOR UPDATE row lock."""
+        stmt = select(OrderConfirmationModel).where(
+            OrderConfirmationModel.id == confirmation_id,
+            OrderConfirmationModel.user_id == user_id,
+        )
+        bind = self._session.get_bind()
+        if bind is not None and bind.dialect.name == "postgresql":
+            stmt = stmt.with_for_update()
         return self._session.scalar(stmt)
 
     def consume_atomically(
@@ -113,6 +134,7 @@ class OrderConfirmationRepository:
                 OrderConfirmationModel.expires_at > now,
             )
             .values(consumed_at=now)
+            .execution_options(synchronize_session="fetch")
         )
         result = self._session.execute(stmt)
         self._session.flush()

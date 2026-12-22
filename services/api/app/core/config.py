@@ -52,6 +52,8 @@ class Settings(BaseSettings):
     jwt_access_token_expire_minutes: int = Field(default=15, ge=1, le=1440)
     # Average straight-line delivery speed (km/h) used by the Haversine ETA engine.
     delivery_avg_speed_kmh: float = Field(default=25.0, gt=0.0, le=120.0)
+    # Single-use order confirmation expiration window (Phase 15).
+    order_confirmation_ttl_minutes: int = Field(default=5, ge=1, le=60)
     # Official MCP Streamable HTTP transport settings (Phase 12 foundation).
     mcp_enabled: bool = True
     mcp_path: str = Field(
