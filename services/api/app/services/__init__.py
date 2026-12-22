@@ -6,6 +6,7 @@ from app.services.auth_service import (
     authenticate_user,
     register_user,
 )
+from app.services.menu_service import MenuValidationError, get_restaurant_menu
 from app.services.opening_hours import (
     IST,
     IST_TIMEZONE_NAME,
@@ -43,6 +44,7 @@ __all__ = [
     "IST",
     "IST_TIMEZONE_NAME",
     "InvalidCredentialsError",
+    "MenuValidationError",
     "ProfileValidationError",
     "RestaurantNotFoundError",
     "ScheduleStatus",
@@ -54,6 +56,7 @@ __all__ = [
     "get_address",
     "get_or_create_profile",
     "get_restaurant_detail",
+    "get_restaurant_menu",
     "list_addresses",
     "list_cities",
     "list_cuisines",

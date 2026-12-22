@@ -5,7 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-from sqlalchemy import func, select
+from sqlalchemy import func, literal, not_, select
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Session
 
 from app.db.models import DishModel, RestaurantModel
@@ -216,6 +217,84 @@ class DishRepository:
             stmt = stmt.where(DishModel.spice_level <= max_spice_level)
         stmt = stmt.order_by(DishModel.id.asc())
         return list(self._session.scalars(stmt).all())
+
+    def search_menu_for_restaurant(
+        self,
+        restaurant_id: str,
+        *,
+        veg_type: str | None = None,
+        jain_friendly: bool | None = None,
+        min_spice_level: int | None = None,
+        max_spice_level: int | None = None,
+        exclude_allergens: list[str] | None = None,
+        include_unknown_allergens: bool = False,
+        max_price: Decimal | None = None,
+        min_rating: float | None = None,
+        search: str | None = None,
+        sort_by: str = "rating",
+        sort_order: str = "desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[DishModel], int]:
+        """Filter, count, deterministically sort, and paginate dishes for one restaurant."""
+        stmt = select(DishModel).where(DishModel.restaurant_id == restaurant_id)
+
+        if veg_type is not None:
+            stmt = stmt.where(DishModel.veg_type == veg_type)
+        if jain_friendly is not None:
+            stmt = stmt.where(DishModel.jain_friendly.is_(jain_friendly))
+        if min_spice_level is not None:
+            stmt = stmt.where(DishModel.spice_level >= min_spice_level)
+        if max_spice_level is not None:
+            stmt = stmt.where(DishModel.spice_level <= max_spice_level)
+        if max_price is not None:
+            stmt = stmt.where(DishModel.price <= max_price)
+        if min_rating is not None:
+            stmt = stmt.where(DishModel.rating >= min_rating)
+        if search is not None:
+            escaped = _escape_like(search)
+            stmt = stmt.where(DishModel.name.ilike(f"%{escaped}%", escape="\\"))
+
+        if exclude_allergens:
+            bind = self._session.get_bind()
+            dialect_name = bind.dialect.name if bind is not None else "sqlite"
+
+            # Conservative allergen safety: when filtering allergens, exclude empty
+            # ("unknown") declarations by default unless caller explicitly opts in.
+            if not include_unknown_allergens:
+                if dialect_name == "postgresql":
+                    stmt = stmt.where(func.jsonb_array_length(DishModel.allergens) > 0)
+                else:
+                    stmt = stmt.where(func.json_array_length(DishModel.allergens) > 0)
+
+            for allergen in exclude_allergens:
+                if dialect_name == "postgresql":
+                    stmt = stmt.where(
+                        not_(DishModel.allergens.op("@>")(literal([allergen], type_=JSONB())))
+                    )
+                else:
+                    je = func.json_each(DishModel.allergens).table_valued("value").alias()
+                    match_stmt = select(literal(1)).select_from(je).where(je.c.value == allergen)
+                    stmt = stmt.where(not_(match_stmt.exists()))
+
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = int(self._session.scalar(count_stmt) or 0)
+        if total == 0:
+            return [], 0
+
+        sort_column_map = {
+            "price": DishModel.price,
+            "rating": DishModel.rating,
+            "name": func.lower(DishModel.name),
+            "spice_level": DishModel.spice_level,
+        }
+        sort_col = sort_column_map[sort_by]
+        primary_order = sort_col.desc() if sort_order == "desc" else sort_col.asc()
+
+        # Dish ID is always the final tie-breaker so pagination stays deterministic.
+        paged_stmt = stmt.order_by(primary_order, DishModel.id.asc()).limit(limit).offset(offset)
+        items = list(self._session.scalars(paged_stmt).all())
+        return items, total
 
     def upsert_many(self, records: list[DishSource]) -> UpsertCounts:
         """Deterministically upsert validated dishes by stable dataset ID."""

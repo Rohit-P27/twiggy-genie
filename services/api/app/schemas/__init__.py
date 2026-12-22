@@ -19,7 +19,15 @@ from app.schemas.delivery import (
     DeliveryTrackingResponse,
     EtaBreakdownSchema,
 )
-from app.schemas.dish import DishResponse, DishSource
+from app.schemas.dish import (
+    AllergenInfoStatus,
+    AppliedMenuFilters,
+    DishResponse,
+    DishSource,
+    MenuDishResponse,
+    MenuSortField,
+    RestaurantMenuResponse,
+)
 from app.schemas.order import (
     CancelOrderRequest,
     OrderItemResponse,
@@ -63,6 +71,8 @@ __all__ = [
     "AddressResponse",
     "AddressSchema",
     "AddressUpdateRequest",
+    "AllergenInfoStatus",
+    "AppliedMenuFilters",
     "AppliedRestaurantFilters",
     "AuthLoginRequest",
     "AuthRegisterRequest",
@@ -76,6 +86,8 @@ __all__ = [
     "DishResponse",
     "DishSource",
     "EtaBreakdownSchema",
+    "MenuDishResponse",
+    "MenuSortField",
     "OrderItemResponse",
     "OrderPreviewItemResponse",
     "OrderPreviewRequest",
@@ -89,6 +101,7 @@ __all__ = [
     "RestaurantDetailResponse",
     "RestaurantDiscoveryItem",
     "RestaurantListResponse",
+    "RestaurantMenuResponse",
     "RestaurantResponse",
     "RestaurantSortField",
     "RestaurantSource",

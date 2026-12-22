@@ -465,3 +465,106 @@ def test_postgres_restaurant_discovery_and_ilike() -> None:
     finally:
         app.dependency_overrides.clear()
         engine.dispose()
+
+
+def test_postgres_menu_allergen_jsonb_and_filters() -> None:
+    """Verify PostgreSQL JSONB allergen filtering (`jsonb_array_length` and `@>`)."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    app = create_app(Settings(app_env="test"))
+
+    def _override_db() -> Generator[Session, None, None]:
+        session = factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    app.dependency_overrides[get_db_session] = _override_db
+    try:
+        with factory() as session:
+            session.merge(
+                RestaurantModel(
+                    id="R960",
+                    name="PG Menu Kitchen",
+                    city="Bengaluru",
+                    cuisine="South Indian",
+                    description="PG menu integration test.",
+                    lat=12.97,
+                    lng=77.59,
+                    rating=4.5,
+                    open_hours="10:00-23:00",
+                    is_open=True,
+                    price_band=2,
+                )
+            )
+            session.merge(
+                DishModel(
+                    id="D9601",
+                    restaurant_id="R960",
+                    name="PG Safe Idli",
+                    veg_type="veg",
+                    jain_friendly=True,
+                    spice_level=0,
+                    allergens=["gluten"],
+                    price=Decimal("100.00"),
+                    prep_minutes=10,
+                    rating=4.5,
+                )
+            )
+            session.merge(
+                DishModel(
+                    id="D9602",
+                    restaurant_id="R960",
+                    name="PG Paneer",
+                    veg_type="veg",
+                    jain_friendly=False,
+                    spice_level=3,
+                    allergens=["dairy"],
+                    price=Decimal("200.00"),
+                    prep_minutes=15,
+                    rating=4.4,
+                )
+            )
+            session.merge(
+                DishModel(
+                    id="D9603",
+                    restaurant_id="R960",
+                    name="PG Unknown Soup",
+                    veg_type="veg",
+                    jain_friendly=True,
+                    spice_level=1,
+                    allergens=[],
+                    price=Decimal("120.00"),
+                    prep_minutes=12,
+                    rating=4.0,
+                )
+            )
+            session.commit()
+
+        with TestClient(app) as client:
+            filtered = client.get(
+                "/api/restaurants/R960/menu",
+                params={"exclude_allergens": ["dairy"], "min_spice_level": 0},
+            )
+            assert filtered.status_code == 200
+            assert [d["id"] for d in filtered.json()["items"]] == ["D9601"]
+            assert filtered.json()["items"][0]["allergen_info_status"] == "declared"
+
+            with_unknown = client.get(
+                "/api/restaurants/R960/menu",
+                params=[
+                    ("exclude_allergens", "dairy"),
+                    ("include_unknown_allergens", "true"),
+                ],
+            )
+            assert {d["id"] for d in with_unknown.json()["items"]} == {"D9601", "D9603"}
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
