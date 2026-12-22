@@ -6,9 +6,10 @@ import hashlib
 import os
 import threading
 from collections.abc import Generator
-from datetime import timedelta
+from datetime import datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 from alembic.config import Config
@@ -19,6 +20,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from alembic import command
+from app.api.dependencies import get_current_time
 from app.core.config import Settings
 from app.db.base import Base, utc_now
 from app.db.models import DeliveryModel, DishModel, OrderItemModel, OrderModel, RestaurantModel
@@ -389,6 +391,77 @@ def test_postgres_profile_addresses_and_concurrent_defaults() -> None:
                 client.get("/api/profile", headers=headers).json()["default_address_id"]
                 == (defaults[0]["id"])
             )
+    finally:
+        app.dependency_overrides.clear()
+        engine.dispose()
+
+
+def test_postgres_restaurant_discovery_and_ilike() -> None:
+    """Verify PostgreSQL ILIKE, DISTINCT, sorting, pagination, and open_now SQL IN filter."""
+    assert _TEST_POSTGRES_URL is not None
+    command.upgrade(_alembic_cfg(), "head")
+
+    engine = create_db_engine(_TEST_POSTGRES_URL)
+    factory = create_session_factory(engine)
+    app = create_app(Settings(app_env="test"))
+
+    def _override_db() -> Generator[Session, None, None]:
+        session = factory()
+        try:
+            yield session
+        except Exception:
+            session.rollback()
+            raise
+        finally:
+            session.close()
+
+    fixed_now = datetime(2026, 12, 22, 11, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+    app.dependency_overrides[get_db_session] = _override_db
+    app.dependency_overrides[get_current_time] = lambda: fixed_now
+
+    try:
+        with factory() as session:
+            session.merge(
+                RestaurantModel(
+                    id="R950",
+                    name="PG Dakshin 100%",
+                    city="Pune",
+                    cuisine="South Indian",
+                    description="PostgreSQL test restaurant.",
+                    lat=18.52,
+                    lng=73.85,
+                    rating=4.5,
+                    open_hours="10:00-23:00",
+                    is_open=True,
+                    price_band=2,
+                )
+            )
+            session.merge(
+                RestaurantModel(
+                    id="R951",
+                    name="PG Late Owl",
+                    city="Pune",
+                    cuisine="South Indian",
+                    description="Overnight PG test restaurant.",
+                    lat=18.53,
+                    lng=73.86,
+                    rating=4.3,
+                    open_hours="18:00-02:00",
+                    is_open=True,
+                    price_band=1,
+                )
+            )
+            session.commit()
+
+        with TestClient(app) as client:
+            res = client.get(
+                "/api/restaurants",
+                params={"city": "Pune", "search": "dakshin 100%", "open_now": "true"},
+            )
+            assert res.status_code == 200
+            assert [r["id"] for r in res.json()["items"]] == ["R950"]
+            assert "Pune" in client.get("/api/restaurants/cities").json()
+            assert "South Indian" in client.get("/api/restaurants/cuisines").json()
     finally:
         app.dependency_overrides.clear()
         engine.dispose()

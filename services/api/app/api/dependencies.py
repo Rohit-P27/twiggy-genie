@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
@@ -30,6 +32,11 @@ def _unauthorized() -> HTTPException:
 def get_app_settings(request: Request) -> Settings:
     """Return the Settings instance bound to the current FastAPI application."""
     return request.app.state.settings  # type: ignore[no-any-return]
+
+
+def get_current_time() -> datetime:
+    """Injectable UTC clock dependency for deterministic schedule evaluation in tests."""
+    return datetime.now(UTC)
 
 
 def get_current_user(

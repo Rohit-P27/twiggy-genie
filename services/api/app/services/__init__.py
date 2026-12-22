@@ -6,6 +6,13 @@ from app.services.auth_service import (
     authenticate_user,
     register_user,
 )
+from app.services.opening_hours import (
+    IST,
+    IST_TIMEZONE_NAME,
+    ScheduleStatus,
+    evaluate_availability,
+    parse_open_hours,
+)
 from app.services.order_lifecycle import ALLOWED_ORDER_TRANSITIONS, transition_order_status
 from app.services.profile_service import (
     AddressNotFoundError,
@@ -20,20 +27,37 @@ from app.services.profile_service import (
     update_address,
     update_profile,
 )
+from app.services.restaurant_service import (
+    RestaurantNotFoundError,
+    discover_restaurants,
+    get_restaurant_detail,
+    list_cities,
+    list_cuisines,
+)
 
 __all__ = [
     "ALLOWED_ORDER_TRANSITIONS",
     "AddressNotFoundError",
     "DefaultAddressConflictError",
     "EmailAlreadyRegisteredError",
+    "IST",
+    "IST_TIMEZONE_NAME",
     "InvalidCredentialsError",
     "ProfileValidationError",
+    "RestaurantNotFoundError",
+    "ScheduleStatus",
     "authenticate_user",
     "create_address",
     "delete_address",
+    "discover_restaurants",
+    "evaluate_availability",
     "get_address",
     "get_or_create_profile",
+    "get_restaurant_detail",
     "list_addresses",
+    "list_cities",
+    "list_cuisines",
+    "parse_open_hours",
     "register_user",
     "set_default_address",
     "transition_order_status",

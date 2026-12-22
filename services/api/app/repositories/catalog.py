@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.db.models import DishModel, RestaurantModel
@@ -21,6 +21,11 @@ class UpsertCounts:
     unchanged: int = 0
 
 
+def _escape_like(value: str) -> str:
+    """Escape SQL LIKE wildcard characters so user searches match literal text."""
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
 class RestaurantRepository:
     """Data-access operations for catalog restaurants."""
 
@@ -29,6 +34,77 @@ class RestaurantRepository:
 
     def get_by_id(self, restaurant_id: str) -> RestaurantModel | None:
         return self._session.get(RestaurantModel, restaurant_id)
+
+    def list_distinct_cities(self) -> list[str]:
+        """Return deterministically ordered distinct cities from persisted restaurants."""
+        stmt = select(RestaurantModel.city).distinct().order_by(RestaurantModel.city.asc())
+        return list(self._session.scalars(stmt).all())
+
+    def list_distinct_cuisines(self) -> list[str]:
+        """Return deterministically ordered distinct cuisines from persisted restaurants."""
+        stmt = select(RestaurantModel.cuisine).distinct().order_by(RestaurantModel.cuisine.asc())
+        return list(self._session.scalars(stmt).all())
+
+    def list_distinct_open_hours(self) -> list[str]:
+        """Return distinct raw opening-hour strings for schedule-based SQL filtering."""
+        stmt = select(RestaurantModel.open_hours).distinct()
+        return list(self._session.scalars(stmt).all())
+
+    def search_restaurants(
+        self,
+        *,
+        city: str | None = None,
+        cuisine: str | None = None,
+        search: str | None = None,
+        min_rating: float | None = None,
+        max_price_band: int | None = None,
+        operational_only: bool = False,
+        allowed_open_hours: list[str] | None = None,
+        sort_by: str = "rating",
+        sort_order: str = "desc",
+        limit: int = 20,
+        offset: int = 0,
+    ) -> tuple[list[RestaurantModel], int]:
+        """Execute parameterized filtering, counting, deterministic sorting, and pagination."""
+        stmt = select(RestaurantModel)
+
+        if city is not None:
+            stmt = stmt.where(func.lower(RestaurantModel.city) == city.lower())
+        if cuisine is not None:
+            stmt = stmt.where(func.lower(RestaurantModel.cuisine) == cuisine.lower())
+        if search is not None:
+            escaped = _escape_like(search)
+            stmt = stmt.where(RestaurantModel.name.ilike(f"%{escaped}%", escape="\\"))
+        if min_rating is not None:
+            stmt = stmt.where(RestaurantModel.rating >= min_rating)
+        if max_price_band is not None:
+            stmt = stmt.where(RestaurantModel.price_band <= max_price_band)
+        if operational_only:
+            stmt = stmt.where(RestaurantModel.is_open.is_(True))
+        if allowed_open_hours is not None:
+            if not allowed_open_hours:
+                return [], 0
+            stmt = stmt.where(RestaurantModel.open_hours.in_(allowed_open_hours))
+
+        count_stmt = select(func.count()).select_from(stmt.subquery())
+        total = int(self._session.scalar(count_stmt) or 0)
+        if total == 0:
+            return [], 0
+
+        sort_column_map = {
+            "rating": RestaurantModel.rating,
+            "name": func.lower(RestaurantModel.name),
+            "price_band": RestaurantModel.price_band,
+        }
+        sort_col = sort_column_map[sort_by]
+        primary_order = sort_col.desc() if sort_order == "desc" else sort_col.asc()
+
+        # Secondary ordering by restaurant ID keeps pagination stable across ties.
+        paged_stmt = (
+            stmt.order_by(primary_order, RestaurantModel.id.asc()).limit(limit).offset(offset)
+        )
+        items = list(self._session.scalars(paged_stmt).all())
+        return items, total
 
     def list_filtered(
         self,

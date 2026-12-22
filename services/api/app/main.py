@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel
 
-from app.api.routes import addresses_router, auth_router, profile_router
+from app.api.routes import addresses_router, auth_router, profile_router, restaurants_router
 from app.core.config import Settings, get_settings
 from app.db.session import dispose_default_engine
 
@@ -65,6 +65,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(auth_router)
     application.include_router(profile_router)
     application.include_router(addresses_router)
+    application.include_router(restaurants_router)
 
     # Strip raw request `input` values from FastAPI 422 responses so passwords
     # and other sensitive fields are never echoed back on validation errors.
